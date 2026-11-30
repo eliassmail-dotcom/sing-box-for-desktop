@@ -67,6 +67,8 @@ jobs:
           if ((git -C ../sing-box rev-parse HEAD) -ne $env:CORE_SHA) { throw 'Wrong core revision' }
           if ((git -C ../sing-box rev-parse "$env:CORE_TAG^{commit}") -ne $env:CORE_SHA) { throw 'Wrong core tag' }
           if ((git -C ../sing-box describe --tags --exact-match) -ne $env:CORE_TAG) { throw 'Unexpected core version tag' }
+          $desktopVersion = (Get-Content version.json -Raw | ConvertFrom-Json).version
+          if ($desktopVersion -ne '1.14.6-lx.40-b80') { throw "Unexpected desktop version: $desktopVersion" }
           if ((git -C ../apple rev-parse HEAD) -ne $env:APPLE_SHA) { throw 'Wrong icon source' }
           git -C ../sing-box submodule status --recursive
           git submodule status --recursive
