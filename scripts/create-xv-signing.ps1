@@ -14,6 +14,11 @@ $cer = Join-Path $BackupDirectory 'xv-windows-signing.cer'
 if ((Test-Path $pfx) -or (Test-Path $cer)) { throw 'Backup already exists: do not overwrite' }
 $password = Read-Host 'Enter a strong unique PFX backup passphrase (save in password manager)' -AsSecureString
 $cert=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=xv' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(3)
+$eku = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object {
+  $typed = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($_, $_.Critical)
+  $typed.EnhancedKeyUsages | ForEach-Object { $_.Value }
+})
+if (-not $cert.HasPrivateKey -or $eku -notcontains '1.3.6.1.5.5.7.3.3') { throw 'Generated certificate is not a valid private code-signing identity' }
 Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $password | Out-Null
 Export-Certificate -Cert $cert -FilePath $cer | Out-Null
 $plain=[System.Net.NetworkCredential]::new('', $password).Password
