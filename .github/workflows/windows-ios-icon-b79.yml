@@ -116,9 +116,12 @@ jobs:
           if ($cert.NotAfter -le (Get-Date).AddDays(1) -or $cert.NotBefore -gt (Get-Date)) { throw 'Signing certificate is not currently valid' }
           Write-Output "Loaded expected xv signing certificate: $($cert.Thumbprint)"
           [IO.File]::WriteAllBytes($cer,$cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
-          Write-Output 'Trusting public certificate only inside this disposable CI runner'
-          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
+          Write-Output 'Trusting public certificate in the disposable CI runner CurrentUser Root store'
+          & certutil.exe -user -addstore -f Root $cer
+          if ($LASTEXITCODE -ne 0) { throw "certutil failed to trust xv root certificate (exit $LASTEXITCODE)" }
+          $trusted = @(Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $cert.Thumbprint)
+          if ($trusted.Count -ne 1) { throw 'xv signing certificate was not installed in the CurrentUser Root store' }
+          Write-Output 'Public xv certificate is trusted for CI Authenticode verification'
           @{windows=@{certificateFile=$pfx;certificatePassword=$password}} | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 signing.local.json
           "XV_SIGNING_MODE=persistent" >> $env:GITHUB_ENV
           "XV_SIGNING_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
