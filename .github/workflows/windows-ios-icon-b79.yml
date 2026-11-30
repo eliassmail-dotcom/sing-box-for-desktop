@@ -13,6 +13,7 @@ env:
   CORE_TAG: v1.14.6-lx.40-b80-windows
   APPLE_SHA: f9dc23e5edbc526038743ca6e2b5a6ab1dd6177e
   XV_UNSIGNED_WINDOWS: '0'
+  XV_EXPECTED_THUMBPRINT: '7187F6DCC261A4ABF48282CFF27448774D198118'
   XV_VERIFY_PACKED_CORE: '1'
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
   GOFLAGS: '-mod=readonly'
@@ -89,7 +90,7 @@ jobs:
           pnpm install --frozen-lockfile
           if ($LASTEXITCODE) { throw 'pnpm install failed' }
       - name: Prepare persistent xv code-signing certificate
-        timeout-minutes: 10
+        timeout-minutes: 3
         env:
           XV_SIGN_PFX_B64: ${{ secrets.XV_SIGN_PFX_B64 }}
           XV_SIGN_PFX_PASSWORD: ${{ secrets.XV_SIGN_PFX_PASSWORD }}
@@ -97,33 +98,31 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $pfx = Join-Path $env:RUNNER_TEMP 'xv-signing.pfx'
           $cer = Join-Path $env:RUNNER_TEMP 'xv-signing.cer'
-          $hasPfx = -not [string]::IsNullOrWhiteSpace($env:XV_SIGN_PFX_B64)
-          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:XV_SIGN_PFX_PASSWORD)
-          if (-not $hasPfx -or -not $hasPassword) { throw 'Persistent xv signing is not configured. Run scripts/create-xv-signing.ps1 on an owner-controlled Windows machine, then rerun this workflow.' }
-          if ($hasPfx) {
-            $password = $env:XV_SIGN_PFX_PASSWORD
-            [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:XV_SIGN_PFX_B64))
-            $secure = ConvertTo-SecureString $password -AsPlainText -Force
-            $cert = @(Import-PfxCertificate -FilePath $pfx -Password $secure -CertStoreLocation Cert:\CurrentUser\My | Where-Object HasPrivateKey)
-            if ($cert.Count -ne 1) { throw 'Expected one private signing identity' }
-            $cert = $cert[0]
-            $mode = 'persistent'
-          }
-          if ($cert.Subject -ne $cert.Issuer -or -not $cert.HasPrivateKey) { throw 'Expected a self-signed code signing identity with a private key' }
+          if ([string]::IsNullOrWhiteSpace($env:XV_SIGN_PFX_B64) -or [string]::IsNullOrWhiteSpace($env:XV_SIGN_PFX_PASSWORD)) { throw 'Persistent xv signing is not configured. Run scripts/create-xv-signing.ps1 on an owner-controlled Windows machine, then rerun this workflow.' }
+          $password = $env:XV_SIGN_PFX_PASSWORD
+          Write-Output 'Decoding persistent xv PFX'
+          [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:XV_SIGN_PFX_B64))
+          Write-Output 'Loading PFX using the Windows cryptographic provider'
+          $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable -bor [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx,$password,$flags)
+          if (-not $cert.HasPrivateKey) { throw 'PFX contains no private signing key' }
+          if ($cert.Subject -ne $cert.Issuer) { throw 'Expected a self-signed code signing identity' }
+          if ($cert.Thumbprint -ne $env:XV_EXPECTED_THUMBPRINT) { throw "Unexpected signing thumbprint: $($cert.Thumbprint)" }
           $eku = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object {
             $typed = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($_, $_.Critical)
             $typed.EnhancedKeyUsages | ForEach-Object { $_.Value }
           })
           if ($eku -notcontains '1.3.6.1.5.5.7.3.3') { throw 'Certificate has no code-signing EKU' }
           if ($cert.NotAfter -le (Get-Date).AddDays(1) -or $cert.NotBefore -gt (Get-Date)) { throw 'Signing certificate is not currently valid' }
-          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
-          # Trust only inside this disposable runner for WinVerifyTrust validation.
+          Write-Output "Loaded expected xv signing certificate: $($cert.Thumbprint)"
+          [IO.File]::WriteAllBytes($cer,$cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+          Write-Output 'Trusting public certificate only inside this disposable CI runner'
           Import-Certificate -FilePath $cer -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
           Import-Certificate -FilePath $cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
           @{windows=@{certificateFile=$pfx;certificatePassword=$password}} | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 signing.local.json
-          "XV_SIGNING_MODE=$mode" >> $env:GITHUB_ENV
+          "XV_SIGNING_MODE=persistent" >> $env:GITHUB_ENV
           "XV_SIGNING_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
-          Write-Output "Signing mode: $mode; public thumbprint: $($cert.Thumbprint)"
+          Write-Output "Signing mode: persistent; public thumbprint: $($cert.Thumbprint)"
       - name: Build x64 NSIS candidate using exact canonical B80
         run: |
           pnpm run package:win x64
