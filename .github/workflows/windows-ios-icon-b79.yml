@@ -122,6 +122,9 @@ jobs:
           "XV_SIGNING_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
           Write-Output "Signing mode: persistent; public thumbprint: $($cert.Thumbprint)"
       - name: Build x64 NSIS candidate using exact canonical B80
+        env:
+          # Self-signed xv certs cannot obtain a public RFC3161 timestamp.
+          ELECTRON_BUILDER_OFFLINE: 'true'
         run: |
           pnpm run package:win x64
           if ($LASTEXITCODE) { throw 'Desktop package failed' }
