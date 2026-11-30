@@ -116,7 +116,11 @@ jobs:
             $mode = 'ephemeral-review-only'
           }
           if ($cert.Subject -ne $cert.Issuer -or -not $cert.HasPrivateKey) { throw 'Expected a self-signed code signing identity with a private key' }
-          if (-not ($cert.EnhancedKeyUsageList.ObjectId.Value -contains '1.3.6.1.5.5.7.3.3')) { throw 'Certificate has no code-signing EKU' }
+          $eku = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object {
+            $typed = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($_, $_.Critical)
+            $typed.EnhancedKeyUsages | ForEach-Object { $_.Value }
+          })
+          if ($eku -notcontains '1.3.6.1.5.5.7.3.3') { throw 'Certificate has no code-signing EKU' }
           if ($cert.NotAfter -le (Get-Date).AddDays(1) -or $cert.NotBefore -gt (Get-Date)) { throw 'Signing certificate is not currently valid' }
           Export-Certificate -Cert $cert -FilePath $cer | Out-Null
           # Trust only inside this disposable runner for WinVerifyTrust validation.
