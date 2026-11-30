@@ -1,0 +1,128 @@
+name: Windows xv GUI B79 candidate
+on:
+  push:
+    branches: [windows/ios-icon-b79]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-xv-b79
+  cancel-in-progress: true
+env:
+  CORE_SHA: 1e583ac00113f6c0c8dec66ac3564e5ab9aac6e5
+  CORE_TAG: v1.14.6-lx.40-b79-windows
+  APPLE_SHA: f9dc23e5edbc526038743ca6e2b5a6ab1dd6177e
+  XV_UNSIGNED_WINDOWS: '1'
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  GOFLAGS: '-mod=readonly'
+jobs:
+  candidate:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: desktop
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: eliassmail-dotcom/sing-box
+          ref: 1e583ac00113f6c0c8dec66ac3564e5ab9aac6e5
+          path: sing-box
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: eliassmail-dotcom/sing-box-for-apple
+          ref: f9dc23e5edbc526038743ca6e2b5a6ab1dd6177e
+          path: apple
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.7.0'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.13.0'
+          package_json_file: desktop/package.json
+          run_install: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: sing-box/go.version
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source revisions and toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git -C ../sing-box rev-parse HEAD) -ne $env:CORE_SHA) { throw 'Wrong core revision' }
+          if ((git -C ../sing-box rev-parse "$env:CORE_TAG^{commit}") -ne $env:CORE_SHA) { throw 'Wrong core tag' }
+          if ((git -C ../sing-box describe --tags --exact-match) -ne $env:CORE_TAG) { throw 'Unexpected core version tag' }
+          if ((git -C ../apple rev-parse HEAD) -ne $env:APPLE_SHA) { throw 'Wrong icon source' }
+          git -C ../sing-box submodule status --recursive
+          git submodule status --recursive
+          node --version
+          pnpm --version
+          go version
+          rustup update stable
+          if ($LASTEXITCODE) { throw 'Rust toolchain setup failed' }
+          rustup default stable
+          rustc --version
+      - name: Generate and verify iOS icon resources
+        run: |
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE) { throw 'Pillow install failed' }
+          python scripts/generate-ios-icons.py ../apple/SFI/Assets.xcassets/AppIcon.appiconset/1024.png resources
+          if ($LASTEXITCODE) { throw 'Icon generation failed' }
+      - name: Install pinned JavaScript dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { throw 'pnpm install failed' }
+      - name: Build x64 NSIS candidate using exact canonical B79
+        run: |
+          pnpm run package:win x64
+          if ($LASTEXITCODE) { throw 'Desktop package failed' }
+          pnpm run typecheck
+          if ($LASTEXITCODE) { throw 'Desktop typecheck failed' }
+      - name: Validate packed artifacts and record provenance
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $unpacked = Resolve-Path release/win-unpacked
+          $gui = Join-Path $unpacked 'sing-box.exe'
+          $daemon = Join-Path $unpacked 'resources/daemon/sing-box-daemon.exe'
+          $staged = Resolve-Path bin/windows/x64/sing-box-daemon.exe
+          $installer = @(Get-ChildItem release -File -Filter 'SFW-*-x64.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one x64 installer' }
+          $version = (& $daemon version | Out-String).Trim()
+          if ($LASTEXITCODE -or $version -notmatch '1\.14\.6-lx\.40-b79-windows') { throw "Unexpected daemon version: $version" }
+          if ((Get-FileHash $staged).Hash -ne (Get-FileHash $daemon).Hash) { throw 'Packed daemon mismatch' }
+          go version -m $daemon
+          foreach ($name in @('tray.ico','trayStopped.ico','icons/512x512.png','icons/1024x1024.png')) {
+            if ((Get-FileHash "resources/$name").Hash -ne (Get-FileHash (Join-Path $unpacked "resources/$name")).Hash) { throw "Packed icon mismatch: $name" }
+          }
+          node -e 'require("./scripts/afterSign.cjs").afterSign({appOutDir:process.argv[1],electronPlatformName:"win32",packager:{appInfo:{productFilename:"sing-box"}}}).catch(e=>{console.error(e);process.exit(1)})' "$unpacked"
+          if ($LASTEXITCODE) { throw 'ASAR/fuse verification failed' }
+          New-Item -ItemType Directory -Force review | Out-Null
+          Copy-Item $installer[0].FullName review/
+          Copy-Item $daemon review/
+          Copy-Item $gui review/
+          Copy-Item resources/icon.ico,resources/tray.ico,resources/trayStopped.ico,resources/icons/512x512.png,resources/icons/1024x1024.png review/
+          $records = @(Get-ChildItem review -File | ForEach-Object {
+            [ordered]@{name=$_.Name;bytes=$_.Length;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash;authenticode=if($_.Extension -eq '.exe'){(Get-AuthenticodeSignature $_.FullName).Status.ToString()}else{$null}}
+          })
+          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;dashboard_sha=(git -C dashboard rev-parse HEAD);version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$true;runtime_authenticode='canonical unchanged; installation requires separate reviewed signing or existing local exception';files=$records}
+          $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 review/build-manifest.json
+          Get-ChildItem review -File | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() )  $($_.Name)" } | Set-Content -Encoding ascii review/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xv-gui-b79-windows-x64-UNSIGNED-review-only
+          path: desktop/review/
+          if-no-files-found: error
+          retention-days: 7

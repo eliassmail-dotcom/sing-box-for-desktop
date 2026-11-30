@@ -31,6 +31,11 @@ exports.afterPack = async (context) => {
   if (context.electronPlatformName !== "win32") {
     return;
   }
+  // Explicit private unsigned CI candidate only. Keep all PE and ASAR checks.
+  if (process.env.XV_UNSIGNED_WINDOWS === "1") {
+    console.warn("[xv] unsigned candidate: daemon retains canonical Authenticode peer verification");
+    return;
+  }
   for (const relativePath of [
     ["daemon", "sing-box-daemon.exe"],
     ["native", "windows_share.node"],

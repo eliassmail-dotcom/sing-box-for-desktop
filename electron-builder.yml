@@ -41,6 +41,8 @@ extraResources:
     to: licenses/NotoColorEmoji-OFL.txt
   - from: resources/icons/512x512.png
     to: icons/512x512.png
+  - from: resources/icons/1024x1024.png
+    to: icons/1024x1024.png
 fileAssociations:
   - ext: bpf
     name: sing-box profile
@@ -48,7 +50,7 @@ fileAssociations:
     mimeType: application/x-sing-box-profile
 win:
   appId: io.nekohasekai.sfw
-  forceCodeSigning: true
+  forceCodeSigning: false # package.ts still requires signing unless XV_UNSIGNED_WINDOWS=1
   icon: resources/icon.ico
   signtoolOptions:
     signingHashAlgorithms:

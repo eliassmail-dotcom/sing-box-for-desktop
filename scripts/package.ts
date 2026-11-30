@@ -25,6 +25,7 @@ const signingConfigurationPath = path.join(
   repositoryRoot,
   "signing.local.json",
 );
+const unsignedWindowsPackage = process.env.XV_UNSIGNED_WINDOWS === "1";
 const developmentPackage = process.argv[2] === "dev";
 const packageModeArgumentIndex = developmentPackage ? 3 : 2;
 const packageMode = process.argv[packageModeArgumentIndex] ?? "win";
@@ -262,7 +263,7 @@ function readWindowsSigningConfiguration(): WindowsSigningConfiguration {
 async function runWindowsElectronBuilder(
   architecture: Arch,
   artifactArchitecture: string,
-  signingConfiguration: WindowsSigningConfiguration,
+  signingConfiguration: WindowsSigningConfiguration | undefined,
 ): Promise<void> {
   const artifactName = `SFW-\${version}-${artifactArchitecture}${developmentPackage ? "-dev" : ""}.\${ext}`;
   const unpackedDirectory = {
@@ -298,10 +299,11 @@ async function runWindowsElectronBuilder(
         npmRebuild: false,
         win: {
           artifactName,
-          signtoolOptions: {
+          forceCodeSigning: !unsignedWindowsPackage,
+          ...(signingConfiguration ? { signtoolOptions: {
             certificateFile: signingConfiguration.certificateFile,
             certificatePassword: signingConfiguration.certificatePassword,
-          },
+          } } : {}),
         },
         nsis: { artifactName, warningsAsErrors: false },
       },
@@ -388,7 +390,7 @@ async function packageWindowsArchitecture(artifactArchitecture: string) {
       architecture.portableExecutableMachine,
     );
   }
-  const signingConfiguration = readWindowsSigningConfiguration();
+  const signingConfiguration = unsignedWindowsPackage ? undefined : readWindowsSigningConfiguration();
   const startedAt = Date.now();
   console.info(`[package:${artifactArchitecture}] electron-builder started`);
   await runWindowsElectronBuilder(
