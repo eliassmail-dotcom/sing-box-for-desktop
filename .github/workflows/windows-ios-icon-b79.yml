@@ -116,12 +116,7 @@ jobs:
           if ($cert.NotAfter -le (Get-Date).AddDays(1) -or $cert.NotBefore -gt (Get-Date)) { throw 'Signing certificate is not currently valid' }
           Write-Output "Loaded expected xv signing certificate: $($cert.Thumbprint)"
           [IO.File]::WriteAllBytes($cer,$cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
-          Write-Output 'Trusting public certificate in the disposable CI runner CurrentUser Root store'
-          & certutil.exe -user -addstore -f Root $cer
-          if ($LASTEXITCODE -ne 0) { throw "certutil failed to trust xv root certificate (exit $LASTEXITCODE)" }
-          $trusted = @(Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $cert.Thumbprint)
-          if ($trusted.Count -ne 1) { throw 'xv signing certificate was not installed in the CurrentUser Root store' }
-          Write-Output 'Public xv certificate is trusted for CI Authenticode verification'
+          Write-Output 'Public certificate extracted; no machine or user trust-store mutation is required'
           @{windows=@{certificateFile=$pfx;certificatePassword=$password}} | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 signing.local.json
           "XV_SIGNING_MODE=persistent" >> $env:GITHUB_ENV
           "XV_SIGNING_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
@@ -147,11 +142,28 @@ jobs:
           $canonicalHash = (Get-FileHash $staged -Algorithm SHA256).Hash
           $signedHash = (Get-FileHash $daemon -Algorithm SHA256).Hash
           if ($canonicalHash -eq $signedHash) { throw 'Daemon was not signed' }
+          $rootCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $env:RUNNER_TEMP 'xv-signing.cer'))
+          if ($rootCert.Thumbprint -ne $env:XV_SIGNING_THUMBPRINT) { throw 'Extracted public certificate thumbprint mismatch' }
           $native = Join-Path $unpacked 'resources/native/windows_share.node'
           foreach ($file in @($gui,$daemon,$native,$installer[0].FullName)) {
             $signature = Get-AuthenticodeSignature $file
-            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:XV_SIGNING_THUMBPRINT) {
-              throw "Invalid or mismatched Authenticode signature: $file ($($signature.Status))"
+            if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $env:XV_SIGNING_THUMBPRINT) {
+              throw "Missing or mismatched Authenticode signer: $file ($($signature.Status))"
+            }
+            if ($signature.Status -notin @('Valid','NotTrusted','UnknownError')) {
+              throw "Authenticode cryptographic validation failed: $file ($($signature.Status): $($signature.StatusMessage))"
+            }
+            if ($signature.Status -ne 'Valid') {
+              if ($signature.StatusMessage -notmatch '(?i)trust|root') { throw "Unexpected Authenticode verification error: $file ($($signature.StatusMessage))" }
+              $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+              $chain.ChainPolicy.TrustMode = [System.Security.Cryptography.X509Certificates.X509ChainTrustMode]::CustomRootTrust
+              $chain.ChainPolicy.CustomTrustStore.Add($rootCert) | Out-Null
+              $chain.ChainPolicy.ApplicationPolicy.Add([System.Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3')) | Out-Null
+              $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+              if (-not $chain.Build($signature.SignerCertificate)) {
+                $reasons = ($chain.ChainStatus | ForEach-Object { $_.StatusInformation.Trim() }) -join '; '
+                throw "Custom-root code-signing chain validation failed: $file ($reasons)"
+              }
             }
           }
           $env:XV_CANONICAL_CORE_SHA256 = $canonicalHash
