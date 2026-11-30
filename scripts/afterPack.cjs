@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 function normalizeModificationTimes(directory, timestamp) {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -41,6 +42,14 @@ exports.afterPack = async (context) => {
     ["native", "windows_share.node"],
   ]) {
     const executablePath = path.join(context.appOutDir, "resources", ...relativePath);
+    if (process.env.XV_VERIFY_PACKED_CORE === "1" && relativePath[0] === "daemon") {
+      const canonical = path.resolve(__dirname, "../bin/windows/x64/sing-box-daemon.exe");
+      const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+      if (sha256(canonical) !== sha256(executablePath)) {
+        throw new Error("packed daemon differs from canonical B79 before signing");
+      }
+      console.info("[xv] pre-sign canonical daemon SHA256: " + sha256(canonical));
+    }
     const signed = await context.packager.signIf(executablePath);
     if (!signed) {
       throw new Error(`failed to sign ${relativePath.join("/")}`);

@@ -1,7 +1,11 @@
-# xv Windows GUI B79 — review candidate
+# xv Windows GUI B79 — signed review candidate
 
-This branch uses desktop 1.14.6, core 1e583ac00113f6c0c8dec66ac3564e5ab9aac6e5 and the B78 Apple icon at f9dc23e5edbc526038743ca6e2b5a6ab1dd6177e. Windows x64 only. The resource generation is reproducible and checks the original PNG Git blob. The standard signed build path is retained; unsigned is explicit via XV_UNSIGNED_WINDOWS=1.
+Core SHA 1e583ac00113f6c0c8dec66ac3564e5ab9aac6e5; desktop 1.14.6; icon from B78 Apple SHA f9dc23e5edbc526038743ca6e2b5a6ab1dd6177e.
 
-**Not an approved installer.** The daemon in the CI package is the canonical B79 build with Authenticode peer checks intact. A completely unsigned pair cannot be assumed to start the privileged service. GLM must review the existing owner-approved local exception separately, or sign both executables with the same local code-signing certificate (canonical core supports valid self-signed code-signing certificates). Do not silently overwrite the installed B79 deploy binary or profile data. Official updater is disabled for the custom version; no public release is created.
+## Signing
+The workflow accepts a persistent self-signed code-signing PFX through repository secrets XV_SIGN_PFX_B64 and XV_SIGN_PFX_PASSWORD. If neither is set it creates a disposable 30-day review-only identity. A partially configured pair fails closed. Both executables, native module and installer must have the same valid Authenticode signer. The private key is never uploaded or committed. Only public .cer and thumbprint are included. Temporary runner trust is removed with the private material after the run. Do not add CI review certificates to production trust stores.
 
-Review: confirm installer migration and rollback, GUI RPC schema, mode display, icon rendering and taskbar/tray states, service identity, profile preservation, subscription refresh, LAN and REALITY/XHTTP. Do not install before explicit GO.
+Create the persistent xv identity on an owner-controlled Windows machine with scripts/create-xv-signing.ps1, keeping the PFX and passphrase offline. Use GitHub CLI with repository secret permissions. Do not print or paste credentials into chat. Re-run the workflow after secrets are configured and verify signing_mode=persistent. Future builds must reuse the same certificate until a reviewed rotation.
+
+## Acceptance
+No source changes to Authenticode checks. CI compares the packed daemon to the canonical unsigned daemon before signing, then validates Authenticode, version and ASAR/fuses. Self-signed publisher may still produce SmartScreen warnings. Signature validation inside a trusted CI runner is not evidence of service startup on the owner's machine. GLM must verify canonical service/worker/GUI handshake, installer migration, rollback and all profiles without disabling security verification. Keep existing B79 service intact until explicit GO.

@@ -50,7 +50,7 @@ fileAssociations:
     mimeType: application/x-sing-box-profile
 win:
   appId: io.nekohasekai.sfw
-  forceCodeSigning: false # package.ts still requires signing unless XV_UNSIGNED_WINDOWS=1
+  forceCodeSigning: true
   icon: resources/icon.ico
   signtoolOptions:
     signingHashAlgorithms:

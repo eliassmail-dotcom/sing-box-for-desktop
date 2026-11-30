@@ -12,7 +12,8 @@ env:
   CORE_SHA: 1e583ac00113f6c0c8dec66ac3564e5ab9aac6e5
   CORE_TAG: v1.14.6-lx.40-b79-windows
   APPLE_SHA: f9dc23e5edbc526038743ca6e2b5a6ab1dd6177e
-  XV_UNSIGNED_WINDOWS: '1'
+  XV_UNSIGNED_WINDOWS: '0'
+  XV_VERIFY_PACKED_CORE: '1'
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
   GOFLAGS: '-mod=readonly'
 jobs:
@@ -87,6 +88,44 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           if ($LASTEXITCODE) { throw 'pnpm install failed' }
+      - name: Prepare private xv code-signing certificate
+        env:
+          XV_SIGN_PFX_B64: ${{ secrets.XV_SIGN_PFX_B64 }}
+          XV_SIGN_PFX_PASSWORD: ${{ secrets.XV_SIGN_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'xv-signing.pfx'
+          $cer = Join-Path $env:RUNNER_TEMP 'xv-signing.cer'
+          $hasPfx = -not [string]::IsNullOrWhiteSpace($env:XV_SIGN_PFX_B64)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:XV_SIGN_PFX_PASSWORD)
+          if ($hasPfx -ne $hasPassword) { throw 'Both signing secrets must be configured together' }
+          if ($hasPfx) {
+            $password = $env:XV_SIGN_PFX_PASSWORD
+            [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:XV_SIGN_PFX_B64))
+            $secure = ConvertTo-SecureString $password -AsPlainText -Force
+            $cert = @(Import-PfxCertificate -FilePath $pfx -Password $secure -CertStoreLocation Cert:\CurrentUser\My | Where-Object HasPrivateKey)
+            if ($cert.Count -ne 1) { throw 'Expected one private signing identity' }
+            $cert = $cert[0]
+            $mode = 'persistent'
+          } else {
+            $password = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+            Write-Output "::add-mask::$password"
+            $secure = ConvertTo-SecureString $password -AsPlainText -Force
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=xv CI review only' -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy Exportable -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(30)
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure | Out-Null
+            $mode = 'ephemeral-review-only'
+          }
+          if ($cert.Subject -ne $cert.Issuer -or -not $cert.HasPrivateKey) { throw 'Expected a self-signed code signing identity with a private key' }
+          if (-not ($cert.EnhancedKeyUsageList.ObjectId.Value -contains '1.3.6.1.5.5.7.3.3')) { throw 'Certificate has no code-signing EKU' }
+          if ($cert.NotAfter -le (Get-Date).AddDays(1) -or $cert.NotBefore -gt (Get-Date)) { throw 'Signing certificate is not currently valid' }
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          # Trust only inside this disposable runner for WinVerifyTrust validation.
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher | Out-Null
+          @{windows=@{certificateFile=$pfx;certificatePassword=$password}} | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 signing.local.json
+          "XV_SIGNING_MODE=$mode" >> $env:GITHUB_ENV
+          "XV_SIGNING_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+          Write-Output "Signing mode: $mode; public thumbprint: $($cert.Thumbprint)"
       - name: Build x64 NSIS candidate using exact canonical B79
         run: |
           pnpm run package:win x64
@@ -104,7 +143,18 @@ jobs:
           if ($installer.Count -ne 1) { throw 'Expected one x64 installer' }
           $version = (& $daemon version | Out-String).Trim()
           if ($LASTEXITCODE -or $version -notmatch '1\.14\.6-lx\.40-b79-windows') { throw "Unexpected daemon version: $version" }
-          if ((Get-FileHash $staged).Hash -ne (Get-FileHash $daemon).Hash) { throw 'Packed daemon mismatch' }
+          # afterPack checks byte equality before signing. Authenticode changes the file hash.
+          $canonicalHash = (Get-FileHash $staged -Algorithm SHA256).Hash
+          $signedHash = (Get-FileHash $daemon -Algorithm SHA256).Hash
+          if ($canonicalHash -eq $signedHash) { throw 'Daemon was not signed' }
+          $native = Join-Path $unpacked 'resources/native/windows_share.node'
+          foreach ($file in @($gui,$daemon,$native,$installer[0].FullName)) {
+            $signature = Get-AuthenticodeSignature $file
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:XV_SIGNING_THUMBPRINT) {
+              throw "Invalid or mismatched Authenticode signature: $file ($($signature.Status))"
+            }
+          }
+          $env:XV_CANONICAL_CORE_SHA256 = $canonicalHash
           go version -m $daemon
           foreach ($name in @('tray.ico','trayStopped.ico','icons/512x512.png','icons/1024x1024.png')) {
             if ((Get-FileHash "resources/$name").Hash -ne (Get-FileHash (Join-Path $unpacked "resources/$name")).Hash) { throw "Packed icon mismatch: $name" }
@@ -115,16 +165,27 @@ jobs:
           Copy-Item $installer[0].FullName review/
           Copy-Item $daemon review/
           Copy-Item $gui review/
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'xv-signing.cer') review/
           Copy-Item resources/icon.ico,resources/tray.ico,resources/trayStopped.ico,resources/icons/512x512.png,resources/icons/1024x1024.png review/
           $records = @(Get-ChildItem review -File | ForEach-Object {
             [ordered]@{name=$_.Name;bytes=$_.Length;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash;authenticode=if($_.Extension -eq '.exe'){(Get-AuthenticodeSignature $_.FullName).Status.ToString()}else{$null}}
           })
-          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;dashboard_sha=(git -C dashboard rev-parse HEAD);version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$true;runtime_authenticode='canonical unchanged; installation requires separate reviewed signing or existing local exception';files=$records}
+          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;dashboard_sha=(git -C dashboard rev-parse HEAD);version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$false;signing_mode=$env:XV_SIGNING_MODE;signer_thumbprint=$env:XV_SIGNING_THUMBPRINT;canonical_daemon_sha256=$env:XV_CANONICAL_CORE_SHA256;signed_daemon_sha256=$signedHash;runtime_authenticode='canonical unchanged; same valid code-signing identity verified for GUI, daemon, native module and installer; service runtime acceptance pending';files=$records}
           $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 review/build-manifest.json
           Get-ChildItem review -File | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() )  $($_.Name)" } | Set-Content -Encoding ascii review/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: xv-gui-b79-windows-x64-UNSIGNED-review-only
+          name: xv-gui-b79-windows-x64-SIGNED-review-only
           path: desktop/review/
           if-no-files-found: error
           retention-days: 7
+      - name: Remove private signing material
+        if: always()
+        run: |
+          Remove-Item signing.local.json -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $env:RUNNER_TEMP 'xv-signing.pfx') -Force -ErrorAction SilentlyContinue
+          if ($env:XV_SIGNING_THUMBPRINT) {
+            foreach ($store in @('My','Root','TrustedPublisher')) {
+              Remove-Item "Cert:\CurrentUser\$store\$env:XV_SIGNING_THUMBPRINT" -Force -ErrorAction SilentlyContinue
+            }
+          }
