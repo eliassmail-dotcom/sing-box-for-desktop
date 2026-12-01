@@ -1,4 +1,4 @@
-name: Windows xv GUI B80 candidate — iOS icon
+name: Windows xv GUI B80 candidate — approved transparent icon
 on:
   push:
     branches: [windows/ios-icon-b79]
@@ -11,7 +11,7 @@ concurrency:
 env:
   CORE_SHA: 132a742bcb1c6f7e489ced94d97e7a31433346d3
   CORE_TAG: v1.14.6-lx.40-b80-windows
-  APPLE_SHA: f9dc23e5edbc526038743ca6e2b5a6ab1dd6177e
+  APPLE_SHA: ccf8b5b2d246c8564390e03aa5fa721e03bbc683
   XV_UNSIGNED_WINDOWS: '0'
   XV_EXPECTED_THUMBPRINT: '7187F6DCC261A4ABF48282CFF27448774D198118'
   XV_VERIFY_PACKED_CORE: '1'
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: eliassmail-dotcom/sing-box-for-apple
-          ref: f9dc23e5edbc526038743ca6e2b5a6ab1dd6177e
+          ref: ccf8b5b2d246c8564390e03aa5fa721e03bbc683
           path: apple
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -81,11 +81,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Rust toolchain setup failed' }
           rustup default stable
           rustc --version
-      - name: Generate and verify iOS icon resources
+      - name: Generate and verify transparent xv icon resources
         run: |
           python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE) { throw 'Pillow install failed' }
-          python scripts/generate-ios-icons.py ../apple/SFI/Assets.xcassets/AppIcon.appiconset/1024.png resources
+          python scripts/generate-ios-icons.py ../apple/Branding/xv-windows-1024.png resources
           if ($LASTEXITCODE) { throw 'Icon generation failed' }
       - name: Install pinned JavaScript dependencies
         run: |
@@ -187,12 +187,12 @@ jobs:
           $records = @(Get-ChildItem review -File | ForEach-Object {
             [ordered]@{name=$_.Name;bytes=$_.Length;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash;authenticode=if($_.Extension -eq '.exe'){(Get-AuthenticodeSignature $_.FullName).Status.ToString()}else{$null}}
           })
-          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;dashboard_sha=(git -C dashboard rev-parse HEAD);version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$false;signing_mode=$env:XV_SIGNING_MODE;signer_thumbprint=$env:XV_SIGNING_THUMBPRINT;canonical_daemon_sha256=$env:XV_CANONICAL_CORE_SHA256;signed_daemon_sha256=$signedHash;runtime_authenticode='canonical unchanged; same valid code-signing identity verified for GUI, daemon, native module and installer; service runtime acceptance pending';files=$records}
+          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;icon_blob='47cc61d6e1c7864df21d40f2b070781fa4003b8f';icon_source='Branding/xv-windows-1024.png';dashboard_sha=(git -C dashboard rev-parse HEAD);version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$false;signing_mode=$env:XV_SIGNING_MODE;signer_thumbprint=$env:XV_SIGNING_THUMBPRINT;canonical_daemon_sha256=$env:XV_CANONICAL_CORE_SHA256;signed_daemon_sha256=$signedHash;runtime_authenticode='canonical unchanged; same valid code-signing identity verified for GUI, daemon, native module and installer; service runtime acceptance pending';files=$records}
           $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 review/build-manifest.json
           Get-ChildItem review -File | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() )  $($_.Name)" } | Set-Content -Encoding ascii review/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: xv-gui-b80-windows-x64-SIGNED-review-only
+          name: xv-gui-b80-windows-x64-SIGNED-icon-refresh-review-only
           path: desktop/review/
           if-no-files-found: error
           retention-days: 7
