@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFileSync} from "node:fs";
 import {compilerSource,appleCompilerCommit} from "../src/main/localGeneratorBundle.mjs";
-import {compileLocalProfile,generateLocalProfile,normalizeRecipe,fetchSource,sourceHeaders,MAX_SOURCE_BYTES} from "../src/main/localGeneratorCompiler.mjs";
+import {compileLocalProfile,generateLocalProfile,normalizeRecipe,fetchSource,sourceHeaders,MAX_SOURCE_BYTES,reconcileOverrides} from "../src/main/localGeneratorCompiler.mjs";
 const uuid="11111111-1111-4111-8111-111111111111";
 const node=(tag,server)=>({type:"vless",tag,server,server_port:443,uuid,tls:{enabled:true,server_name:server}});
 const raw=JSON.stringify({outbounds:[node("Gemini Base","base.example.net"),node("Gemini second","second.example.net"),node("Белый список exit","white.example.net"),node("Россия transport","ru.example.net"),node("Россия transport 2","ru2.example.net")]});
@@ -54,4 +54,23 @@ test("fresh source fallback and source-independent recipes",async()=>{
   assert.equal(sourceHeaders("happ",variables)["X-Device-Os"],"Windows");
   assert.equal((await generateLocalProfile(recipe,{snapshot:raw,fetcher:async()=>{throw Error("unexpected fetch")}})).origin,"snapshot");
   await assert.rejects(generateLocalProfile(recipe,{fetcher:async()=>{throw Error("private URL")}}),/SOURCE_NETWORK_FAILED/);
+});
+
+test("manual node assignments survive unambiguous subscription rotation and reappearance",()=>{
+  const old={id:"old",fingerprint:"a",providerIdentity:"stable",occurrenceMatch:"one",protocol:"vless"};
+  const rotated={...old,id:"new",fingerprint:"b"};
+  const policy={criteria:{},filters:[],overrides:{old:{enabled:false,gemini:true}}};
+  const moved=reconcileOverrides([old],[rotated],policy);
+  assert.deepEqual({...moved.policy.overrides},{new:{enabled:false,gemini:true}});
+  const removed=reconcileOverrides([old],[],policy);
+  assert.equal(Object.keys(removed.policy.overrides).length,0);
+  assert.ok(removed.archivedOverrides.old);
+  const restored=reconcileOverrides([],[rotated],removed.policy,removed.archivedOverrides);
+  assert.deepEqual({...restored.policy.overrides},{new:{enabled:false,gemini:true}});
+  assert.throws(()=>reconcileOverrides([old],[rotated,{...rotated,id:"other"}],policy),/IDENTITY_AMBIGUOUS/);
+  assert.throws(()=>reconcileOverrides([],[],policy),/OVERRIDE_SOURCE_CHANGED/);
+});
+test("source inspection has VLESS rows and no forced graph commit",async()=>{
+  const result=await generateLocalProfile(make(),{mode:"inspect"});
+  assert.ok(result.result.catalog.some(row=>row.protocol==="vless"));
 });

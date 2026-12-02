@@ -9,6 +9,9 @@ interface GeneratorRow {
   compiler_commit: string;
   refreshable: number;
 }
+export function generatorRecordMeta(id: string): {refreshable:number}|undefined {
+  return settingsDatabase().prepare("SELECT refreshable FROM local_generator_profiles WHERE profile_id = ?").get(id) as {refreshable:number}|undefined;
+}
 export function generatorRecord(id: string): GeneratorRow | undefined {
   return settingsDatabase().prepare("SELECT * FROM local_generator_profiles WHERE profile_id = ?").get(id) as GeneratorRow | undefined;
 }
@@ -31,29 +34,44 @@ export function removeGeneratorRecord(id: string): void {
 
 interface PendingPreview { generated: GeneratedProfile; targetId?: string; expires: number; priorDigest?: string; }
 const tickets = new Map<string, PendingPreview>();
+const sourceDrafts = new Map<string,{signature:string;targetId?:string;raw:string;expires:number}>();
 const expire = () => {
   for (const [key,value] of tickets) if (value.expires<=Date.now()) tickets.delete(key);
+  for (const [key,value] of sourceDrafts) if (value.expires<=Date.now()) sourceDrafts.delete(key);
 };
 function sourceSignature(recipe: GeneratorRecipe): string {
   return JSON.stringify([recipe.sourceKind,recipe.source,Object.entries(recipe.variables).filter(([k])=>k.startsWith("SUBSCRIPTION_")).sort()]);
 }
 export async function makeGeneratorPreview(input: GeneratorRecipe, id: string|undefined, fresh: boolean,
-  validate: (json: string)=>Promise<void>): Promise<GeneratorPreview> {
+  validate: (json: string)=>Promise<void>, draftId?:string, mode:"generate"|"inspect"="generate"): Promise<GeneratorPreview> {
   const recipe=normalizeRecipe(input);
+  expire();
+  if(draftId!==undefined&&!/^[0-9a-f-]{36}$/i.test(draftId))throw new Error("INVALID_DRAFT_ID");
   const old=id?generatorRecord(id):undefined;
   const oldRecipe=old?normalizeRecipe(JSON.parse(old.recipe)):null;
-  const snapshot=!fresh&&old&&oldRecipe&&sourceSignature(oldRecipe)===sourceSignature(recipe)?old.snapshot:undefined;
-  const generated=await generateLocalProfile(recipe,{snapshot});
-  const json=generated.result.json;
-  if (!json) throw new Error("GENERATION_FAILED");
-  try { await validate(json); } catch { throw new Error("CORE_CONFIG_VALIDATION_FAILED"); }
-  expire();
-  // Bound memory use and hold only a few recent reviewed graphs.
-  while(tickets.size>=3) tickets.delete(tickets.keys().next().value!);
-  const ticket=crypto.randomUUID();
-  tickets.set(ticket,{generated,targetId:id,expires:Date.now()+10*60*1000,priorDigest:old?.digest});
+  const signature=sourceSignature(recipe);
+  const draft=draftId?sourceDrafts.get(draftId):undefined;
+  const accepted=draft?.signature===signature&&draft.targetId===id?draft.raw:
+    old&&oldRecipe&&sourceSignature(oldRecipe)===signature?old.snapshot:undefined;
+  const generated=await generateLocalProfile(recipe,{mode,snapshot:fresh?undefined:accepted,previousSnapshot:accepted});
+  const json=generated.result.json??"";
+  if(mode==="generate") {
+    if(!json)throw new Error("GENERATION_FAILED");
+    try { await validate(json); } catch { throw new Error("CORE_CONFIG_VALIDATION_FAILED"); }
+  }
+  if(draftId){
+    while(sourceDrafts.size>=3)sourceDrafts.delete(sourceDrafts.keys().next().value!);
+    sourceDrafts.set(draftId,{signature,targetId:id,raw:generated.raw,expires:Date.now()+10*60*1000});
+  }
+  let ticket="";
+  if(mode==="generate"){
+    while(tickets.size>=3) tickets.delete(tickets.keys().next().value!);
+    ticket=crypto.randomUUID();
+    tickets.set(ticket,{generated,targetId:id,expires:Date.now()+10*60*1000,priorDigest:old?.digest});
+  }
   return {ticket,json,catalog:generated.result.catalog??[],profiles:generated.result.profiles??[],
-    nodeCount:generated.result.nodeCount??0,origin:generated.origin,compilerCommit:generated.compilerCommit};
+    nodeCount:generated.result.nodeCount??0,origin:generated.origin,compilerCommit:generated.compilerCommit,
+    policy:generated.recipe.policy,archivedOverrides:generated.recipe.archivedOverrides??{},generationError:generated.result.generationError??undefined};
 }
 export function getGeneratorTicket(ticket: string, id?: string, checkTarget=false): PendingPreview {
   expire();

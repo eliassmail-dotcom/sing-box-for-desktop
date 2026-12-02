@@ -30,6 +30,7 @@ function makeRule(category:string):Rule{return {id:crypto.randomUUID(),field:cat
 const originLabel:Record<string,string>={happ:"Happ · напрямую",legacy:"sing-box-LX · напрямую",paste:"Вставленный текст",snapshot:"Последняя принятая подписка"};
 export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;profile?:DesktopProfile;onClose:()=>void}){
   const [recipe,setRecipe]=useState(freshRecipe);
+  const [draftId]=useState(()=>crypto.randomUUID());
   const [name,setName]=useState(profile?.name??"Локальный VPN");
   const [variableText,setVariableText]=useState(formatVariables(defaultVariables));
   const [autoUpdate,setAutoUpdate]=useState(profile?.autoUpdate??false);
@@ -62,7 +63,7 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
     invalidate();setRecipe(old=>{const next={...old.query};if(value===undefined)delete next[key];else next[key]=value;if(key==="gmode"&&value!=="true")delete next.gemini_dns;return {...old,query:next};});
   };
   const setTail=(mode:string)=>{
-    invalidate();setRecipe(old=>{const q={...old.query,tail:String(mode!=="off")};if(mode==="vpn")q.tail_vpn="true";else delete q.tail_vpn;return {...old,query:q};});
+    invalidate();setRecipe(old=>{const q:Record<string,string>={...old.query,tail:String(mode!=="off")};if(mode==="vpn")q.tail_vpn="true";else delete q.tail_vpn;return {...old,query:q};});
   };
   const policy=policyFrom(recipe.policy);
   const changePolicy=(next:Policy)=>changeRecipe({policy:next});
@@ -80,13 +81,15 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
     if(Object.keys(current).length)overrides[id]=current;else delete overrides[id];
     changePolicy({...policy,overrides});
   };
-  const generate=async(fresh:boolean,applyNow=false)=>{
+  const generate=async(fresh:boolean,applyNow=false,inspect=false)=>{
     if(!host.profiles.previewGenerator||!loaded)return;
     setBusy(true);setPreview(null);setShowJSON(false);
     try{
       const normalized={...recipe,variables:parseVariables(variableText)};
-      const result=await host.profiles.previewGenerator(normalized,profile?.id,fresh);
-      setPreview(result);setCatalog(result);
+      const result=await host.profiles.previewGenerator(normalized,profile?.id,fresh,draftId,inspect?"inspect":"generate");
+      setRecipe(old=>({...old,policy:result.policy,archivedOverrides:result.archivedOverrides}));
+      if(!inspect)setPreview(result);
+      setCatalog(result);
       if(applyNow&&host.profiles.applyGenerator){
         await host.profiles.applyGenerator({ticket:result.ticket,name,id:profile?.id,start:true,autoUpdate,autoUpdateIntervalMinutes:Number(interval)});
         onClose();
@@ -150,7 +153,7 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
       </details>}
       <div className="row-actions" style={{marginTop:8,flexWrap:"wrap"}}>
         <Button disabled={!valid} onClick={()=>void generate(false)}>Только сформировать JSON</Button>
-        <Button disabled={!valid||recipe.sourceKind!=="url"} onClick={()=>void generate(true)}>Обновить источник</Button>
+        <Button disabled={!valid} onClick={()=>void generate(true,false,true)}>Загрузить / обновить источник</Button>
         <Button variant="primary" disabled={!valid} onClick={()=>void generate(false,true)}>Сформировать и запустить</Button>
       </div>
       {catalog&&<details open><summary>Подключения · {catalog.catalog.length}</summary>
@@ -158,6 +161,9 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
         <div style={{maxHeight:180,overflowY:"auto"}}>{rows.map(row=><button type="button" className="input" key={String(row.id)} onClick={()=>setSelectedRow(String(row.id))} style={{display:"block",width:"100%",textAlign:"start",marginBottom:2}}>
           {String(row.displayName??row.name??"")} · {row.white?"W ":""}{row.russia?"R ":""}{row.gemini?"G ":""}{row.catalogBase?"Основные ":""}{row.included?"✓":""} {String(row.reason??"")}
         </button>)}</div>
+        {Object.keys(recipe.archivedOverrides??{}).length>0&&<p>Архив ручных назначений: {Object.keys(recipe.archivedOverrides??{}).length}. Возврат только при однозначном совпадении узла.</p>}
+        <Button onClick={()=>changeRecipe({policy:{...policy,overrides:{}},archivedOverrides:{}})}>Сбросить ручные назначения</Button>
+        {catalog.generationError&&<p>{catalog.generationError}</p>}
         {selected&&<div>
           <strong>{String(selected.displayName??selected.name)}</strong>
           <p>{String(selected.protocol??"")} · {String(selected.transport??"")} · {String(selected.security??"")} · {String(selected.server??"")}:{String(selected.port??"")} · {String(selected.catalogFallbackRole??selected.fallbackRole??"")}</p>

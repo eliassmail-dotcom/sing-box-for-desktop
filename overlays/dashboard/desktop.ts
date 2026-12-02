@@ -32,6 +32,7 @@ export interface DesktopGeneratorRecipe {
   query: Record<string,string>;
   variables: Record<string,string>;
   policy: Record<string,unknown>;
+  archivedOverrides?: Record<string,unknown>;
 }
 export interface DesktopGeneratorPreview {
   ticket: string;
@@ -41,6 +42,9 @@ export interface DesktopGeneratorPreview {
   nodeCount: number;
   origin: string;
   compilerCommit: string;
+  policy: Record<string,unknown>;
+  archivedOverrides: Record<string,unknown>;
+  generationError?:string;
 }
 export interface DesktopGeneratorApply {
   ticket: string;
@@ -340,7 +344,7 @@ export interface DesktopHost {
     writeContent(id: string, content: string): Promise<void>;
     updateRemote(id: string): Promise<void>;
     readGeneratorRecipe?(id: string): Promise<DesktopGeneratorRecipe | null>;
-    previewGenerator?(recipe: DesktopGeneratorRecipe, id?: string, fresh?: boolean): Promise<DesktopGeneratorPreview>;
+    previewGenerator?(recipe: DesktopGeneratorRecipe, id?: string, fresh?: boolean, draftId?:string, mode?:"generate"|"inspect"): Promise<DesktopGeneratorPreview>;
     applyGenerator?(request: DesktopGeneratorApply): Promise<DesktopProfile>;
     exportGenerator?(ticket: string): Promise<boolean>;
     pickImportFile(): Promise<{ fileName: string; data: Uint8Array } | null>;

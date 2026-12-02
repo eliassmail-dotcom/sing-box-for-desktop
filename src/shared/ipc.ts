@@ -127,6 +127,7 @@ export interface GeneratorRecipe {
   query: Record<string, string>;
   variables: Record<string, string>;
   policy: Record<string, unknown>;
+  archivedOverrides?: Record<string,unknown>;
 }
 export interface GeneratorPreview {
   ticket: string;
@@ -136,6 +137,9 @@ export interface GeneratorPreview {
   nodeCount: number;
   origin: string;
   compilerCommit: string;
+  policy: Record<string,unknown>;
+  archivedOverrides: Record<string,unknown>;
+  generationError?: string;
 }
 export interface GeneratorApply {
   ticket: string;
@@ -191,7 +195,7 @@ export interface ProfilesBridge {
   writeContent(id: string, content: string): Promise<void>;
   updateRemote(id: string): Promise<void>;
   readGeneratorRecipe(id: string): Promise<GeneratorRecipe | null>;
-  previewGenerator(recipe: GeneratorRecipe, id?: string, fresh?: boolean): Promise<GeneratorPreview>;
+  previewGenerator(recipe: GeneratorRecipe, id?: string, fresh?: boolean, draftId?:string, mode?:"generate"|"inspect"): Promise<GeneratorPreview>;
   applyGenerator(request: GeneratorApply): Promise<ProfileMetadata>;
   exportGenerator(ticket: string): Promise<boolean>;
   startService(): Promise<void>;

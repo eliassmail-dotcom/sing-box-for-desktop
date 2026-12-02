@@ -57,7 +57,14 @@ export function normalizeRecipe(input) {
   if (!encodedPolicy || byteLength(encodedPolicy) > MAX_POLICY_BYTES) fail("POLICY_TOO_LARGE");
   const parsedPolicy = JSON.parse(encodedPolicy);
   if (!plain(parsedPolicy)) fail("INVALID_POLICY");
-  return {sourceKind:input.sourceKind,source,variables,query,policy:parsedPolicy};
+  const archive=input.archivedOverrides??{};
+  if(!plain(archive))fail("INVALID_OVERRIDE_ARCHIVE");
+  let encodedArchive;
+  try { encodedArchive=JSON.stringify(archive); } catch { fail("INVALID_OVERRIDE_ARCHIVE"); }
+  if(byteLength(encodedArchive)+byteLength(encodedPolicy)>MAX_POLICY_BYTES)fail("POLICY_TOO_LARGE");
+  const archivedOverrides=JSON.parse(encodedArchive);
+  if(!plain(archivedOverrides)||Object.keys(archivedOverrides).length>4096)fail("INVALID_OVERRIDE_ARCHIVE");
+  return {sourceKind:input.sourceKind,source,variables,query,policy:parsedPolicy,archivedOverrides};
 }
 const compiler = new vm.Script(compilerSource, {filename:"pinned-apple-generator.js"});
 const invoke = new vm.Script("globalThis.__localYcGenerator(__ycInput)",{filename:"generator-invoke.js"});
@@ -155,14 +162,66 @@ export async function fetchSource(rawURL, headers, fetcher=fetch) {
   }
   fail("SOURCE_REDIRECT_FAILED");
 }
-export async function generateLocalProfile(input, {mode="generate",snapshot,fetcher=fetch}={}) {
+// Source rotation preserves manual assignments only with unambiguous evidence.
+// Missing occurrences are archived; ambiguous identity is fail-closed. No
+// assignment is transferred by display name alone or to a different source.
+function evidence(row) {
+  return Object.fromEntries(["id","fingerprint","providerIdentity","occurrenceMatch","profileID","providerProfileName","protocol"].map(k=>[k,row[k]??null]));
+}
+export function reconcileOverrides(previousRows,nextRows,policy,archived={}) {
+  const active=policy.overrides??{};
+  if(!plain(active)||!plain(archived))fail("INVALID_OVERRIDE_ARCHIVE");
+  const old=new Map(previousRows.map(row=>[row.id,row]));
+  const next=new Map(nextRows.map(row=>[row.id,row]));
+  const assignments=Object.create(null),archive=Object.create(null);
+  const items=[...Object.entries(archived).map(([id,item])=>[id,item?.manual,item?.evidence]),
+    ...Object.entries(active).map(([id,manual])=>[id,manual,old.has(id)?evidence(old.get(id)):undefined])];
+  for(const [id,manual,prior] of items){
+    if(!plain(manual))fail("INVALID_OVERRIDE_ARCHIVE");
+    if(!prior){
+      if(!next.has(id))fail("GENERATOR_OVERRIDE_SOURCE_CHANGED");
+      if(own(assignments,id))fail("GENERATOR_OVERRIDE_IDENTITY_AMBIGUOUS");
+      assignments[id]=manual;continue;
+    }
+    const exact=next.get(id);
+    let matches=[];
+    if(exact&&prior.fingerprint&&exact.fingerprint===prior.fingerprint)matches=[exact];
+    if(!matches.length&&prior.providerIdentity){
+      const peers=nextRows.filter(row=>row.providerIdentity===prior.providerIdentity&&row.protocol===prior.protocol);
+      const scoped=prior.occurrenceMatch?peers.filter(row=>row.occurrenceMatch===prior.occurrenceMatch):[];
+      matches=scoped.length?scoped:peers;
+    }
+    if(!matches.length&&prior.fingerprint){
+      const peers=nextRows.filter(row=>row.fingerprint===prior.fingerprint);
+      const scoped=prior.occurrenceMatch?peers.filter(row=>row.occurrenceMatch===prior.occurrenceMatch):[];
+      matches=scoped.length?scoped:peers;
+    }
+    if(matches.length>1)fail("GENERATOR_OVERRIDE_IDENTITY_AMBIGUOUS");
+    if(matches.length===1){
+      const target=matches[0].id;
+      if(own(assignments,target))fail("GENERATOR_OVERRIDE_IDENTITY_AMBIGUOUS");
+      assignments[target]=manual;
+    }else archive[id]={manual,evidence:prior};
+  }
+  return {policy:{...policy,overrides:assignments},archivedOverrides:archive};
+}
+export async function generateLocalProfile(input, {mode="generate",snapshot,previousSnapshot,fetcher=fetch}={}) {
   const recipe=normalizeRecipe(input);
   const compile=(raw,origin)=>{
-    const result=compileLocalProfile(raw,recipe,mode);
-    if(mode==="preview"&&!result.catalog.some(n=>n.protocol==="vless"&&(n.supported??n.reason!=="unsupported_node")&&n.server!=="0.0.0.0"))
+    let effective=recipe;
+    const manual=recipe.policy.overrides??{};
+    if(Object.keys(manual).length||Object.keys(recipe.archivedOverrides).length){
+      const baseline={...recipe,policy:{},archivedOverrides:{}};
+      const nextRows=compileLocalProfile(raw,baseline,"preview").catalog;
+      const previousRows=typeof previousSnapshot==="string"&&previousSnapshot!==raw
+        ?compileLocalProfile(previousSnapshot,baseline,"preview").catalog:nextRows;
+      effective=normalizeRecipe({...recipe,...reconcileOverrides(previousRows,nextRows,recipe.policy,recipe.archivedOverrides)});
+    }
+    const result=compileLocalProfile(raw,effective,mode);
+    if((mode==="preview"||mode==="inspect")&&!result.catalog.some(n=>n.protocol==="vless"&&(n.supported??n.reason!=="unsupported_node")&&n.server!=="0.0.0.0"))
       fail("SUBSCRIPTION_NO_USABLE_NODES");
-    return {result,raw,origin,recipe,compilerCommit:appleCompilerCommit,
-      digest:createHash("sha256").update(JSON.stringify({raw,recipe})).digest("hex")};
+    return {result,raw,origin,recipe:effective,compilerCommit:appleCompilerCommit,
+      digest:createHash("sha256").update(JSON.stringify({raw,recipe:effective})).digest("hex")};
   };
   if(recipe.sourceKind==="paste")return compile(recipe.source,"paste");
   if(typeof snapshot==="string")return compile(snapshot,"snapshot");

@@ -25,7 +25,7 @@ import { userAgent } from "./userAgent";
 import { applicationService } from "./worker";
 import { daemonState } from "./state";
 import { generateLocalProfile, type GeneratedProfile } from "./localGeneratorCompiler.mjs";
-import { generatorRecord, readGeneratorRecipe, saveGeneratorRecord, removeGeneratorRecord, makeGeneratorPreview, getGeneratorTicket, consumeGeneratorTicket } from "./localGeneratorStore";
+import { generatorRecord, generatorRecordMeta, readGeneratorRecipe, saveGeneratorRecord, removeGeneratorRecord, makeGeneratorPreview, getGeneratorTicket, consumeGeneratorTicket } from "./localGeneratorStore";
 
 const MINIMUM_UPDATE_INTERVAL_MINUTES = 15;
 const DEFAULT_UPDATE_INTERVAL_MINUTES = 60;
@@ -103,7 +103,7 @@ function profileFromRow(row: ProfileRow): ProfileMetadata {
     autoUpdate: row.auto_update !== 0,
     autoUpdateIntervalMinutes: row.auto_update_interval_minutes,
   };
-  const generated = generatorRecord(row.id);
+  const generated = generatorRecordMeta(row.id);
   if (generated) {
     profile.generatorOwned = true;
     profile.generatorRefreshable = generated.refreshable !== 0;
@@ -430,7 +430,7 @@ function updateRemoteProfile(id: string): Promise<void> {
       if (!recipe || recipe.sourceKind !== "url") throw new Error("NO_REFRESHABLE_SOURCE");
       // Explicit update must fetch a fresh upstream snapshot, never treat a stale
       // cache as success or route to a cloud generator on error.
-      const generated = await generateLocalProfile(recipe);
+      const generated = await generateLocalProfile(recipe, {previousSnapshot:generatorRecord(id)?.snapshot});
       await replaceGeneratedProfile(id, generated);
       return;
     }
@@ -693,9 +693,9 @@ const handlers: Record<
     return readGeneratorRecipe(id);
   },
 
-  async previewGenerator(recipe: GeneratorRecipe, id?: string, fresh = false): Promise<GeneratorPreview> {
+  async previewGenerator(recipe: GeneratorRecipe, id?: string, fresh = false, draftId?: string, mode: "generate"|"inspect" = "generate"): Promise<GeneratorPreview> {
     if (id && !findProfile(id).generatorOwned) throw new Error("NOT_GENERATOR_PROFILE");
-    return await makeGeneratorPreview(recipe, id, fresh, checkConfig);
+    return await makeGeneratorPreview(recipe, id, fresh, checkConfig, draftId, mode);
   },
 
   async exportGenerator(ticket: string): Promise<boolean> {
