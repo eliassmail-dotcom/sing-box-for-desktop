@@ -147,6 +147,14 @@ function createSchema(store: SettingsDatabase): void {
       last_updated INTEGER,
       item_order INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS local_generator_profiles (
+      profile_id TEXT PRIMARY KEY,
+      recipe TEXT NOT NULL,
+      snapshot TEXT NOT NULL,
+      digest TEXT NOT NULL,
+      compiler_commit TEXT NOT NULL,
+      refreshable INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS preferences (
       name TEXT PRIMARY KEY,
       data BLOB NOT NULL

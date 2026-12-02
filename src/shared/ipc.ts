@@ -121,11 +121,39 @@ export type ProfilesResult = { ok: true; value: unknown } | { ok: false; error: 
 
 export type ProfileType = "local" | "remote";
 
+export interface GeneratorRecipe {
+  sourceKind: "url" | "paste";
+  source: string;
+  query: Record<string, string>;
+  variables: Record<string, string>;
+  policy: Record<string, unknown>;
+}
+export interface GeneratorPreview {
+  ticket: string;
+  json: string;
+  catalog: Array<Record<string, unknown>>;
+  profiles: Array<Record<string, unknown>>;
+  nodeCount: number;
+  origin: string;
+  compilerCommit: string;
+}
+export interface GeneratorApply {
+  ticket: string;
+  name: string;
+  id?: string;
+  start: boolean;
+  autoUpdate?: boolean;
+  autoUpdateIntervalMinutes?: number;
+}
+
+
 export interface ProfileMetadata {
   id: string;
   name: string;
   type: ProfileType;
   remoteUrl?: string;
+  generatorOwned?: boolean;
+  generatorRefreshable?: boolean;
   autoUpdate: boolean;
   autoUpdateIntervalMinutes: number;
   lastUpdated?: number;
@@ -162,6 +190,10 @@ export interface ProfilesBridge {
   readContent(id: string): Promise<string>;
   writeContent(id: string, content: string): Promise<void>;
   updateRemote(id: string): Promise<void>;
+  readGeneratorRecipe(id: string): Promise<GeneratorRecipe | null>;
+  previewGenerator(recipe: GeneratorRecipe, id?: string, fresh?: boolean): Promise<GeneratorPreview>;
+  applyGenerator(request: GeneratorApply): Promise<ProfileMetadata>;
+  exportGenerator(ticket: string): Promise<boolean>;
   startService(): Promise<void>;
   takeOverService(): Promise<void>;
   pickImportFile(): Promise<{ fileName: string; data: Uint8Array } | null>;
