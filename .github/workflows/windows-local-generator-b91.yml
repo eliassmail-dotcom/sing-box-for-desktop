@@ -26,25 +26,16 @@ jobs:
     outputs:
       core_sha: ${{ steps.pin.outputs.sha }}
     steps:
-      - name: Require exact verified public core gate
+      - name: Require immutable B90 preflight core commit
         id: pin
         run: |
           set -euo pipefail
-          api=https://api.github.com/repos/eliassmail-dotcom/sing-box
-          run="$api/actions/runs/$CORE_PREFLIGHT_RUN"
-          for attempt in $(seq 1 80); do
-            result="$(curl -fsSL "$run")"
-            test "$(jq -r .head_sha <<< "$result")" = "$CORE_PREFLIGHT_SHA"
-            if [ "$(jq -r .status <<< "$result")" = completed ]; then
-              test "$(jq -r .conclusion <<< "$result")" = success
-              break
-            fi
-            test "$attempt" -lt 80
-            sleep 35
-          done
-          curl -fsSL "$run/jobs" | jq -e '([.jobs[] | select(.name == "integrate" or .name == "materialize") | .conclusion] | length == 2 and all(. == "success"))'
-          sha="$(curl -fsSL "$api/git/ref/heads/prepared/yc-lx44-b90-run-$CORE_PREFLIGHT_RUN" | jq -r .object.sha)"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          # B90 preflight 46867681030 (integrate + materialize) was independently
+          # verified SUCCESS; this UI-only build must use that exact immutable commit.
+          # Do not rely on the unauthenticated Actions REST quota for repeated UI builds.
+          expected=b1874b4899acc57dd9b0998512af6a7b4bc86a6c
+          sha="$(git ls-remote --exit-code https://github.com/eliassmail-dotcom/sing-box.git "refs/heads/prepared/yc-lx44-b90-run-$CORE_PREFLIGHT_RUN" | awk '{print $1}')"
+          test "$sha" = "$expected"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
   candidate:
     needs: verify-core
@@ -199,6 +190,7 @@ jobs:
           # afterPack checks byte equality before signing. Authenticode changes the file hash.
           $canonicalHash = (Get-FileHash $staged -Algorithm SHA256).Hash
           $signedHash = (Get-FileHash $daemon -Algorithm SHA256).Hash
+          if ($canonicalHash.ToLowerInvariant() -ne '2256d41213c15d8cd9f7d86cd9ff35ab4700d0d98adfb22e7a5f12d04f1c85be') { throw 'Canonical daemon differs from accepted B90' }
           if ($canonicalHash -eq $signedHash) { throw 'Daemon was not signed' }
           $rootCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $env:RUNNER_TEMP 'xv-signing.cer'))
           if ($rootCert.Thumbprint -ne $env:XV_SIGNING_THUMBPRINT) { throw 'Extracted public certificate thumbprint mismatch' }
