@@ -29,14 +29,25 @@ function parseVariables(text:string):Record<string,string>{
 function makeRule(category:string):Rule{return {id:crypto.randomUUID(),field:category==="technical"?"profileName":"name",match:"contains",action:category==="exclude"?"exclude":"include",value:"",...(category==="exclude"?{exclusionScope:"all"}:{})};}
 const originLabel:Record<string,string>={happ:"Happ · напрямую",legacy:"sing-box-LX · напрямую",paste:"Вставленный текст",snapshot:"Последняя принятая подписка"};
 export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;profile?:DesktopProfile;onClose:()=>void}){
-  const [recipe,setRecipe]=useState(freshRecipe);
+  const migrating=profile?.type==="remote";
+  const [recipe,setRecipe]=useState(()=>{
+    const next=freshRecipe();
+    if(migrating&&profile?.remoteUrl){
+      try {
+        const url=new URL(profile.remoteUrl);
+        const flags=[...routing,...transport].map(([key])=>key).concat(["finalmask","torrent","tail","tail_vpn","diag_timeout","diag_log","diag_uk_ips","tol","test_tolerance","core"]);
+        for(const key of flags){const value=url.searchParams.get(key);if(value!==null)next.query[key]=value;}
+      }catch{/* Explicit provider URL still required. */}
+    }
+    return next;
+  });
   const [draftId]=useState(()=>crypto.randomUUID());
   const [name,setName]=useState(profile?.name??"Локальный VPN");
   const [variableText,setVariableText]=useState(formatVariables(defaultVariables));
   const [autoUpdate,setAutoUpdate]=useState(profile?.autoUpdate??false);
   const [interval,setInterval]=useState(String(profile?.autoUpdateIntervalMinutes??60));
   const [busy,setBusy]=useState(false);
-  const [loaded,setLoaded]=useState(!profile);
+  const [loaded,setLoaded]=useState(!profile||migrating);
   const [preview,setPreview]=useState<DesktopGeneratorPreview|null>(null);
   const [catalog,setCatalog]=useState<DesktopGeneratorPreview|null>(null);
   const [category,setCategory]=useState("white");
@@ -48,7 +59,7 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
   const [confirmClose,setConfirmClose]=useState(false);
   useEffect(()=>{
     let current=true;
-    if(profile&&host.profiles.readGeneratorRecipe){
+    if(profile&&!migrating&&host.profiles.readGeneratorRecipe){
       host.profiles.readGeneratorRecipe(profile.id).then(result=>{
         if(!current)return;
         if(!result)throw Error("GENERATOR_RECIPE_MISSING");
@@ -56,7 +67,7 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
       }).catch(showError);
     }
     return ()=>{current=false;};
-  },[host,profile?.id]);
+  },[host,profile?.id,migrating]);
   const invalidate=()=>{setPreview(null);setShowJSON(false);setDirty(true);};
   const changeRecipe=(patch:Partial<DesktopGeneratorRecipe>)=>{invalidate();setRecipe(old=>({...old,...patch}));};
   const query=(key:string,value:string|undefined)=>{
@@ -86,12 +97,12 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
     setBusy(true);setPreview(null);setShowJSON(false);
     try{
       const normalized={...recipe,variables:parseVariables(variableText)};
-      const result=await host.profiles.previewGenerator(normalized,profile?.id,fresh,draftId,inspect?"inspect":"generate");
+      const result=await host.profiles.previewGenerator(normalized,profile?.id,fresh,draftId,inspect?"inspect":"generate",migrating);
       setRecipe(old=>({...old,policy:result.policy,archivedOverrides:result.archivedOverrides}));
       if(!inspect)setPreview(result);
       setCatalog(result);
       if(applyNow&&host.profiles.applyGenerator){
-        await host.profiles.applyGenerator({ticket:result.ticket,name,id:profile?.id,start:true,autoUpdate,autoUpdateIntervalMinutes:Number(interval)});
+        await host.profiles.applyGenerator({ticket:result.ticket,name,id:profile?.id,migrate:migrating,start:true,autoUpdate,autoUpdateIntervalMinutes:Number(interval)});
         onClose();
       }
     }catch(error){showError(error);}finally{setBusy(false);}
@@ -99,7 +110,7 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
   const apply=async(start:boolean)=>{
     if(!preview||!host.profiles.applyGenerator)return;
     setBusy(true);try{
-      await host.profiles.applyGenerator({ticket:preview.ticket,name,id:profile?.id,start,autoUpdate,autoUpdateIntervalMinutes:Number(interval)});
+      await host.profiles.applyGenerator({ticket:preview.ticket,name,id:profile?.id,migrate:migrating,start,autoUpdate,autoUpdateIntervalMinutes:Number(interval)});
       onClose();
     }catch(error){showError(error);}finally{setBusy(false);}
   };
@@ -111,7 +122,8 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
   const selected=rows.find(r=>r.id===selectedRow);
   const valid=loaded&&recipe.source.trim()!==""&&name.trim()!==""&&!busy;
   return <Dialog onClose={close}>
-    <h3>{profile?"Параметры локального профиля":"Генератор JSON"}</h3>
+    <h3>{migrating?"Перевод в локальный профиль":profile?"Параметры локального профиля":"Генератор JSON"}</h3>
+    {migrating&&<p>Укажите прямой источник провайдера и проверьте параметры. Старый удалённый профиль будет заменён только после проверки и успешного применения; имя и идентификатор сохраняются.</p>}
     <div style={{maxHeight:"64vh",overflowY:"auto",paddingInlineEnd:6}}>
     <fieldset disabled={busy||!loaded} style={{border:0,padding:0,margin:0,minWidth:0}}>
       <Field label="Название профиля"><input className="input" value={name} onChange={e=>{setName(e.target.value);setDirty(true);}}/></Field>

@@ -145,6 +145,7 @@ export interface GeneratorApply {
   ticket: string;
   name: string;
   id?: string;
+  migrate?: boolean;
   start: boolean;
   autoUpdate?: boolean;
   autoUpdateIntervalMinutes?: number;
@@ -195,10 +196,11 @@ export interface ProfilesBridge {
   writeContent(id: string, content: string): Promise<void>;
   updateRemote(id: string): Promise<void>;
   readGeneratorRecipe(id: string): Promise<GeneratorRecipe | null>;
-  previewGenerator(recipe: GeneratorRecipe, id?: string, fresh?: boolean, draftId?:string, mode?:"generate"|"inspect"): Promise<GeneratorPreview>;
+  previewGenerator(recipe: GeneratorRecipe, id?: string, fresh?: boolean, draftId?:string, mode?:"generate"|"inspect", migrate?:boolean): Promise<GeneratorPreview>;
   applyGenerator(request: GeneratorApply): Promise<ProfileMetadata>;
   exportGenerator(ticket: string): Promise<boolean>;
   startService(): Promise<void>;
+  stopService(): Promise<void>;
   takeOverService(): Promise<void>;
   pickImportFile(): Promise<{ fileName: string; data: Uint8Array } | null>;
   exportFile(id: string): Promise<boolean>;

@@ -24,6 +24,7 @@ import { serviceStartOptions } from "./settings";
 import { userAgent } from "./userAgent";
 import { applicationService } from "./worker";
 import { daemonState } from "./state";
+import { createOperationQueue } from "./profileOperationQueue.mjs";
 import { generateLocalProfile, type GeneratedProfile } from "./localGeneratorCompiler.mjs";
 import { generatorRecord, generatorRecordMeta, readGeneratorRecipe, saveGeneratorRecord, removeGeneratorRecord, makeGeneratorPreview, getGeneratorTicket, consumeGeneratorTicket } from "./localGeneratorStore";
 
@@ -65,6 +66,7 @@ async function atomicWriteFile(path: string, content: string): Promise<void> {
 }
 
 const profileOperations = new Map<string, Promise<void>>();
+const runServiceOperation = createOperationQueue();
 
 function runProfileOperation<Result>(
   id: string,
@@ -305,7 +307,7 @@ async function importProfileData(
           ? Number(content.lastUpdated)
           : Number(content.lastUpdated) * 1000;
     }
-    await insertProfile(
+    await runServiceOperation(() => insertProfile(
       {
         id: crypto.randomUUID(),
         name: uniqueName(content.name || basename(fileName, ".bpf")),
@@ -319,7 +321,7 @@ async function importProfileData(
         lastUpdated,
       },
       content.config,
-    );
+    ));
     return;
   }
   throw new Error(`unsupported profile file: ${fileName}`);
@@ -354,6 +356,10 @@ async function startServiceWithContent(content: string): Promise<void> {
 }
 
 async function reloadIfSelectedAndRunning(id: string): Promise<void> {
+  return runServiceOperation(() => reloadIfSelectedAndRunningNow(id));
+}
+
+async function reloadIfSelectedAndRunningNow(id: string): Promise<void> {
   if (selectedProfileId() !== id) {
     return;
   }
@@ -380,12 +386,13 @@ function canUpdateProfile(profile: ProfileMetadata): boolean {
 // A generator refresh is fail-closed: source fetch, compiler and core validation
 // must all succeed before replacing the config; on a failed live apply restore
 // the previous file and restart the previous graph. Keep recipe/timestamp intact.
-async function replaceGeneratedProfile(id: string, generated: GeneratedProfile, options: {name?: string;start?: boolean;autoUpdate?: boolean;interval?:number} = {}): Promise<void> {
+async function replaceGeneratedProfile(id: string, generated: GeneratedProfile, options: {name?: string;start?: boolean;autoUpdate?: boolean;interval?:number;migrate?:boolean} = {}): Promise<void> {
   const profile = findProfile(id);
-  if (!profile.generatorOwned || profile.type !== "local") throw new Error("NOT_GENERATOR_PROFILE");
+  if (options.migrate ? profile.type !== "remote" : (!profile.generatorOwned || profile.type !== "local")) throw new Error("NOT_GENERATOR_PROFILE");
   const next = generated.result.json;
   if (!next) throw new Error("GENERATION_FAILED");
   try { await checkConfig(next); } catch { throw new Error("CORE_CONFIG_VALIDATION_FAILED"); }
+  return runServiceOperation(async () => {
   const old = await readFile(contentPath(id), "utf-8");
   const previousId = selectedProfileId();
   const running = daemonState.status === ServiceStatus_Type.STARTED;
@@ -402,7 +409,7 @@ async function replaceGeneratedProfile(id: string, generated: GeneratedProfile, 
     const db = settingsDatabase();
     db.transaction(() => {
       saveGeneratorRecord(id, generated);
-      db.prepare("UPDATE profiles SET name=?, auto_update=?, auto_update_interval_minutes=?, last_updated=? WHERE id=?")
+      db.prepare("UPDATE profiles SET name=?, type=\'local\', remote_url=NULL, auto_update=?, auto_update_interval_minutes=?, last_updated=? WHERE id=?")
         .run(options.name ?? profile.name, generated.recipe.sourceKind === "url" && (options.autoUpdate ?? profile.autoUpdate) ? 1 : 0,
           options.interval ?? profile.autoUpdateIntervalMinutes, Date.now(), id);
       if (options.start) writeSelectedProfileId(id);
@@ -420,6 +427,7 @@ async function replaceGeneratedProfile(id: string, generated: GeneratedProfile, 
   }
   notifyChanged();
   reconfigureAutoUpdate();
+  });
 }
 
 function updateRemoteProfile(id: string): Promise<void> {
@@ -460,22 +468,26 @@ function updateRemoteProfile(id: string): Promise<void> {
 }
 
 export async function selectProfile(id: string): Promise<void> {
+  return runServiceOperation(async () => {
   findProfile(id);
   if (selectedProfileId() === id) {
     return;
   }
   writeSelectedProfileId(id);
   notifyChanged();
-  await reloadIfSelectedAndRunning(id);
+  await reloadIfSelectedAndRunningNow(id);
+  });
 }
 
 export async function startSelectedProfile(): Promise<void> {
+  return runServiceOperation(async () => {
   const selectedId = selectedProfileId();
   if (selectedId === null) {
     throw new Error("no profile selected");
   }
   const content = await readFile(contentPath(selectedId), "utf-8");
   await startServiceWithContent(content);
+  });
 }
 
 let updateTimer: NodeJS.Timeout | null = null;
@@ -560,7 +572,7 @@ const handlers: Record<
         await checkConfig(content);
       }
     }
-    return await insertProfile(profile, content);
+    return await runServiceOperation(() => insertProfile(profile, content));
   },
 
   async updateMetadata(id: string, patch: ProfileMetadataPatch): Promise<void> {
@@ -624,7 +636,7 @@ const handlers: Record<
   },
 
   async remove(id: string): Promise<void> {
-    await runProfileOperation(id, async () => {
+    await runProfileOperation(id, () => runServiceOperation(async () => {
       findProfile(id);
       const store = settingsDatabase();
       store.transaction(() => {
@@ -646,7 +658,7 @@ const handlers: Record<
       }
       notifyChanged();
       reconfigureAutoUpdate();
-    });
+    }));
   },
 
   async reorder(ids: string[]): Promise<void> {
@@ -693,9 +705,10 @@ const handlers: Record<
     return readGeneratorRecipe(id);
   },
 
-  async previewGenerator(recipe: GeneratorRecipe, id?: string, fresh = false, draftId?: string, mode: "generate"|"inspect" = "generate"): Promise<GeneratorPreview> {
-    if (id && !findProfile(id).generatorOwned) throw new Error("NOT_GENERATOR_PROFILE");
-    return await makeGeneratorPreview(recipe, id, fresh, checkConfig, draftId, mode);
+  async previewGenerator(recipe: GeneratorRecipe, id?: string, fresh = false, draftId?: string, mode: "generate"|"inspect" = "generate", migrate = false): Promise<GeneratorPreview> {
+    const profile = id ? findProfile(id) : undefined;
+    if (migrate ? profile?.type !== "remote" : (profile && !profile.generatorOwned)) throw new Error("NOT_GENERATOR_PROFILE");
+    return await makeGeneratorPreview(recipe, id, fresh, checkConfig, draftId, mode, migrate ? profile?.remoteUrl : undefined);
   },
 
   async exportGenerator(ticket: string): Promise<boolean> {
@@ -714,7 +727,8 @@ const handlers: Record<
     if (!name || name.length>200) throw new Error("INVALID_PROFILE_NAME");
     const id = request.id ?? crypto.randomUUID();
     return runProfileOperation(id, async () => {
-      const {generated} = getGeneratorTicket(request.ticket,request.id,true);
+      const {generated, migrationURL} = getGeneratorTicket(request.ticket,request.id,true);
+      if (request.migrate === true ? (!request.id || migrationURL === undefined || findProfile(id).type !== "remote" || findProfile(id).remoteUrl !== migrationURL) : migrationURL !== undefined) throw new Error("GENERATOR_PROFILE_CHANGED");
       const next = generated.result.json;
       if (!next) throw new Error("GENERATION_FAILED");
       const interval = Math.max(MINIMUM_UPDATE_INTERVAL_MINUTES, Math.min(1440,Math.floor(request.autoUpdateIntervalMinutes ?? DEFAULT_UPDATE_INTERVAL_MINUTES)));
@@ -722,9 +736,10 @@ const handlers: Record<
       const autoUpdate = generated.recipe.sourceKind === "url" && request.autoUpdate === true;
       if (listProfiles().some(p=>p.name===name&&p.id!==request.id)) throw new Error("PROFILE_NAME_ALREADY_EXISTS");
       if (request.id) {
-        await replaceGeneratedProfile(id,generated,{name,start:request.start,autoUpdate,interval});
+        await replaceGeneratedProfile(id,generated,{name,start:request.start,autoUpdate,interval,migrate:request.migrate});
       } else {
         try { await checkConfig(next); } catch { throw new Error("CORE_CONFIG_VALIDATION_FAILED"); }
+        await runServiceOperation(async () => {
         const previousId=selectedProfileId();
         const wasRunning=daemonState.status===ServiceStatus_Type.STARTED;
         const previousActive=request.start&&wasRunning&&previousId?await readFile(contentPath(previousId),"utf-8"):null;
@@ -755,6 +770,7 @@ const handlers: Record<
           notifyChanged();reconfigureAutoUpdate();
           throw new Error(rollbackFailed?"GENERATOR_ROLLBACK_FAILED":"GENERATOR_APPLY_FAILED_PREVIOUS_RESTORED");
         }
+        });
       }
       consumeGeneratorTicket(request.ticket);
       notifyChanged();
@@ -771,12 +787,19 @@ const handlers: Record<
     await startSelectedProfile();
   },
 
+  async stopService(): Promise<void> {
+    await runServiceOperation(async () => {
+      if (desktopService === null) throw new Error("daemon is not available");
+      await desktopService.stopService({});
+    });
+  },
+
   async takeOverService(): Promise<void> {
-    if (desktopService === null) {
-      throw new Error("daemon is not available");
-    }
-    await desktopService.takeOverService({});
-    daemonState.retryConnection();
+    await runServiceOperation(async () => {
+      if (desktopService === null) throw new Error("daemon is not available");
+      await desktopService.takeOverService({});
+      daemonState.retryConnection();
+    });
   },
 
   async pickImportFile(): Promise<{

@@ -497,6 +497,7 @@ function EditProfileDialog(props: {
   const [interval, setIntervalValue] = useState(String(profile.autoUpdateIntervalMinutes));
   const [confirmingClose, setConfirmingClose] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [migrating, setMigrating] = useState(false);
 
   const changed =
     name.trim() !== profile.name ||
@@ -528,6 +529,7 @@ function EditProfileDialog(props: {
       .finally(() => setBusy(false));
   };
 
+  if (migrating) return <LocalGeneratorDialog host={props.host} profile={profile} onClose={props.onClose} />;
   return (
     <Dialog onClose={requestClose}>
       <h3>{t("Edit Profile")}</h3>
@@ -546,6 +548,7 @@ function EditProfileDialog(props: {
               onChange={(event) => setRemoteUrl(event.target.value)}
             />
           </Field>
+          {props.host.profiles.previewGenerator && <Button disabled={busy || changed} onClick={() => setMigrating(true)}>Перевести в локальный генератор</Button>}
           <Toggle label={t("Auto Update")} value={autoUpdate} onChange={setAutoUpdate} />
           <Field label={t("Auto Update Interval")}>
             <input

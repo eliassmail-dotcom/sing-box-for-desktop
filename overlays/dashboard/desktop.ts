@@ -50,6 +50,7 @@ export interface DesktopGeneratorApply {
   ticket: string;
   name: string;
   id?: string;
+  migrate?: boolean;
   start: boolean;
   autoUpdate?: boolean;
   autoUpdateIntervalMinutes?: number;
@@ -344,7 +345,7 @@ export interface DesktopHost {
     writeContent(id: string, content: string): Promise<void>;
     updateRemote(id: string): Promise<void>;
     readGeneratorRecipe?(id: string): Promise<DesktopGeneratorRecipe | null>;
-    previewGenerator?(recipe: DesktopGeneratorRecipe, id?: string, fresh?: boolean, draftId?:string, mode?:"generate"|"inspect"): Promise<DesktopGeneratorPreview>;
+    previewGenerator?(recipe: DesktopGeneratorRecipe, id?: string, fresh?: boolean, draftId?:string, mode?:"generate"|"inspect", migrate?:boolean): Promise<DesktopGeneratorPreview>;
     applyGenerator?(request: DesktopGeneratorApply): Promise<DesktopProfile>;
     exportGenerator?(ticket: string): Promise<boolean>;
     pickImportFile(): Promise<{ fileName: string; data: Uint8Array } | null>;

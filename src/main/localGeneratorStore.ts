@@ -32,7 +32,7 @@ export function removeGeneratorRecord(id: string): void {
   settingsDatabase().prepare("DELETE FROM local_generator_profiles WHERE profile_id = ?").run(id);
 }
 
-interface PendingPreview { generated: GeneratedProfile; targetId?: string; expires: number; priorDigest?: string; }
+interface PendingPreview { generated: GeneratedProfile; targetId?: string; expires: number; priorDigest?: string; migrationURL?: string; }
 const tickets = new Map<string, PendingPreview>();
 const sourceDrafts = new Map<string,{signature:string;targetId?:string;raw:string;expires:number}>();
 const expire = () => {
@@ -43,7 +43,7 @@ function sourceSignature(recipe: GeneratorRecipe): string {
   return JSON.stringify([recipe.sourceKind,recipe.source,Object.entries(recipe.variables).filter(([k])=>k.startsWith("SUBSCRIPTION_")).sort()]);
 }
 export async function makeGeneratorPreview(input: GeneratorRecipe, id: string|undefined, fresh: boolean,
-  validate: (json: string)=>Promise<void>, draftId?:string, mode:"generate"|"inspect"="generate"): Promise<GeneratorPreview> {
+  validate: (json: string)=>Promise<void>, draftId?:string, mode:"generate"|"inspect"="generate", migrationURL?:string): Promise<GeneratorPreview> {
   const recipe=normalizeRecipe(input);
   expire();
   if(draftId!==undefined&&!/^[0-9a-f-]{36}$/i.test(draftId))throw new Error("INVALID_DRAFT_ID");
@@ -67,7 +67,7 @@ export async function makeGeneratorPreview(input: GeneratorRecipe, id: string|un
   if(mode==="generate"){
     while(tickets.size>=3) tickets.delete(tickets.keys().next().value!);
     ticket=crypto.randomUUID();
-    tickets.set(ticket,{generated,targetId:id,expires:Date.now()+10*60*1000,priorDigest:old?.digest});
+    tickets.set(ticket,{generated,targetId:id,expires:Date.now()+10*60*1000,priorDigest:old?.digest,migrationURL});
   }
   return {ticket,json,catalog:generated.result.catalog??[],profiles:generated.result.profiles??[],
     nodeCount:generated.result.nodeCount??0,origin:generated.origin,compilerCommit:generated.compilerCommit,

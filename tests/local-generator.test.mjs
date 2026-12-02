@@ -74,3 +74,14 @@ test("source inspection has VLESS rows and no forced graph commit",async()=>{
   const result=await generateLocalProfile(make(),{mode:"inspect"});
   assert.ok(result.result.catalog.some(row=>row.protocol==="vless"));
 });
+
+import { createOperationQueue } from "../src/main/profileOperationQueue.mjs";
+test("service operations serialize and recover after failure", async()=>{
+  const enqueue=createOperationQueue(), order=[];
+  let release; const gate=new Promise(resolve=>{release=resolve;});
+  const first=enqueue(async()=>{order.push("refresh");await gate;order.push("rollback");throw Error("apply failed");});
+  const rejected=assert.rejects(first,/apply failed/);
+  const second=enqueue(async()=>{order.push("stop");return 2;});
+  await Promise.resolve();assert.deepEqual(order,["refresh"]);
+  release();await rejected;assert.equal(await second,2);assert.deepEqual(order,["refresh","rollback","stop"]);
+});

@@ -116,7 +116,7 @@ export function createDesktopHost(): DesktopHost {
     },
     service: {
       start: () => bridge.profiles.startService(),
-      stop: () => desktopApi.stopService(),
+      stop: () => bridge.profiles.stopService(),
       takeOver: () => bridge.profiles.takeOverService(),
     },
     servers: {
@@ -214,7 +214,7 @@ export function createDesktopHost(): DesktopHost {
       writeContent: (id, content) => bridge.profiles.writeContent(id, content),
       updateRemote: (id) => bridge.profiles.updateRemote(id),
       readGeneratorRecipe: (id) => bridge.profiles.readGeneratorRecipe(id),
-      previewGenerator: (recipe, id, fresh, draftId, mode) => bridge.profiles.previewGenerator(recipe, id, fresh, draftId, mode),
+      previewGenerator: (recipe, id, fresh, draftId, mode, migrate) => bridge.profiles.previewGenerator(recipe, id, fresh, draftId, mode, migrate),
       applyGenerator: (request) => bridge.profiles.applyGenerator(request),
       exportGenerator: (ticket) => bridge.profiles.exportGenerator(ticket),
       pickImportFile: () => bridge.profiles.pickImportFile(),
