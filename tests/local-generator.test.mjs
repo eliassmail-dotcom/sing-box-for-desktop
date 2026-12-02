@@ -12,7 +12,9 @@ const make=(query={},policy={})=>({sourceKind:"paste",source:raw,variables,query
 function reference(raw,recipe,mode="generate"){
   const c=vm.createContext({URL,URLSearchParams,TextEncoder,TextDecoder,atob,structuredClone});
   vm.runInContext(compilerSource,c);
-  return JSON.parse(c.__localYcGenerator(JSON.stringify({raw,env:recipe.variables,query:recipe.query,policy:recipe.policy,mode})));
+  const result=JSON.parse(c.__localYcGenerator(JSON.stringify({raw,env:recipe.variables,query:recipe.query,policy:recipe.policy,mode})));
+  if(typeof result.json==="string"){const graph=JSON.parse(result.json);delete graph.route?.auto_detect_interface;result.json=JSON.stringify(graph,null,2)+"\n";}
+  return result;
 }
 test("exact Apple B90 compiler pin",()=>{
   assert.equal(appleCompilerCommit,"f280cf4eb4c1bdafdb828d9a2f0ca5a60d0a8a9f");

@@ -91,6 +91,13 @@ export function compileLocalProfile(raw, input, mode="generate") {
     try { if (!plain(JSON.parse(result.json))) fail("INVALID_JSON_OUTPUT"); }
     catch { fail("INVALID_JSON_OUTPUT"); }
   } else if (!Array.isArray(result.catalog)) fail("INVALID_CATALOG_OUTPUT");
+  // Windows B90 policy: the daemon owns interface selection, not the config.
+  // Keep the shared Apple compiler byte-identical and apply this explicit platform delta.
+  if (typeof result.json === "string") {
+    const graph = JSON.parse(result.json);
+    if (plain(graph.route)) delete graph.route.auto_detect_interface;
+    result.json = JSON.stringify(graph, null, 2) + "\n";
+  }
   return result;
 }
 function safeHeader(value, limit=128) {
@@ -152,7 +159,7 @@ export async function generateLocalProfile(input, {mode="generate",snapshot,fetc
   const recipe=normalizeRecipe(input);
   const compile=(raw,origin)=>{
     const result=compileLocalProfile(raw,recipe,mode);
-    if(mode==="preview"&&!result.catalog.some(n=>n.protocolName==="vless"&&(n.supported??n.reason!=="unsupported_node")&&n.server!=="0.0.0.0"))
+    if(mode==="preview"&&!result.catalog.some(n=>n.protocol==="vless"&&(n.supported??n.reason!=="unsupported_node")&&n.server!=="0.0.0.0"))
       fail("SUBSCRIPTION_NO_USABLE_NODES");
     return {result,raw,origin,recipe,compilerCommit:appleCompilerCommit,
       digest:createHash("sha256").update(JSON.stringify({raw,recipe})).digest("hex")};
