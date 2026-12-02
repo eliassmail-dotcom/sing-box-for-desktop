@@ -1,0 +1,19 @@
+{
+  "dashboardCommit": "3e4bf08e5bf5b9417cf9c36e5a2d5abcb21bdd34",
+  "files": [
+    {
+      "path": "src/app/desktop.ts",
+      "baseBlob": "0578d2bf6cc14e6523a3451cbdc385db2476ed24",
+      "overlay": "desktop.ts"
+    },
+    {
+      "path": "src/views/ProfileViews.tsx",
+      "baseBlob": "87b8dd51dfbf9e9901b182f1bd8eaf1638f28b41",
+      "overlay": "ProfileViews.tsx"
+    },
+    {
+      "path": "src/views/LocalGeneratorDialog.tsx",
+      "overlay": "LocalGeneratorDialog.tsx"
+    }
+  ]
+}

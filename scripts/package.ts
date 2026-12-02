@@ -126,6 +126,7 @@ function ensureGenerated() {
   if (!fs.existsSync(path.join(repositoryRoot, "dashboard", "node_modules"))) {
     runChecked("pnpm", ["-C", "dashboard", "install", "--frozen-lockfile"]);
   }
+  runChecked("node", ["scripts/apply-local-generator-dashboard.mjs"]);
   runChecked("pnpm", ["-C", "dashboard", "generate"]);
   runChecked("pnpm", ["generate"]);
 }
