@@ -1,0 +1,27 @@
+name: Windows local generator parity
+on:
+  push:
+    branches: [windows/local-generator-ios-parity]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compiler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: eliassmail-dotcom/sing-box-for-apple
+          ref: f280cf4eb4c1bdafdb828d9a2f0ca5a60d0a8a9f
+          path: apple-reference
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Verify pinned B90 compiler and Windows source adapter
+        env:
+          APPLE_COMPILER_PATH: apple-reference/ApplicationLibrary/LocalGenerator/LocalGeneratorBundle.swift
+        run: node --test tests/local-generator.test.mjs

@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {readFileSync} from "node:fs";
+import {compilerSource,appleCompilerCommit} from "../src/main/localGeneratorBundle.mjs";
+import {compileLocalProfile,generateLocalProfile,normalizeRecipe,fetchSource,sourceHeaders,MAX_SOURCE_BYTES} from "../src/main/localGeneratorCompiler.mjs";
+const uuid="11111111-1111-4111-8111-111111111111";
+const node=(tag,server)=>({type:"vless",tag,server,server_port:443,uuid,tls:{enabled:true,server_name:server}});
+const raw=JSON.stringify({outbounds:[node("Gemini Base","base.example.net"),node("Gemini second","second.example.net"),node("Белый список exit","white.example.net"),node("Россия transport","ru.example.net"),node("Россия transport 2","ru2.example.net")]});
+const variables={EXCLUDED_NODE_NAME_PARTS:"Россия",WHITELIST_NODE_NAME_PARTS:"белый",RUSSIA_CHAIN_NODE_NAME_PARTS:"Россия",GEMINI_NODES:"Gemini",CORP_DNS_DYNAMIC:"true"};
+const make=(query={},policy={})=>({sourceKind:"paste",source:raw,variables,query,policy});
+function reference(raw,recipe,mode="generate"){
+  const c=vm.createContext({URL,URLSearchParams,TextEncoder,TextDecoder,atob,structuredClone});
+  vm.runInContext(compilerSource,c);
+  return JSON.parse(c.__localYcGenerator(JSON.stringify({raw,env:recipe.variables,query:recipe.query,policy:recipe.policy,mode})));
+}
+test("exact Apple B90 compiler pin",()=>{
+  assert.equal(appleCompilerCommit,"f280cf4eb4c1bdafdb828d9a2f0ca5a60d0a8a9f");
+  if(process.env.APPLE_COMPILER_PATH){
+    const swift=readFileSync(process.env.APPLE_COMPILER_PATH,"utf8");
+    assert.equal(compilerSource,swift.split('###"""')[1].split('"""###')[0]);
+  }
+});
+test("Windows compiler parity and graph",()=>{
+  for(const query of [{},{white:"false"},{ruchain:"true",white:"true"},{gmode:"true",gemini_dns:"true"},{ip_race:"true"},{direct_frag:"true",sniff_guard:"true"},{fallback:"true",dedup:"true"},{tail:"true",tail_vpn:"true"},{finalmask:"extended"},{diag_log:"true",diag_timeout:"6"}]){
+    const recipe=normalizeRecipe(make(query));
+    const actual=compileLocalProfile(raw,recipe);
+    assert.deepEqual(actual,reference(raw,recipe),JSON.stringify(query));
+    assert.equal(actual.ok,true);
+    const graph=JSON.parse(actual.json);
+    assert.ok(graph.outbounds.length>0);
+    assert.notEqual(graph.route?.auto_detect_interface,true);
+  }
+});
+test("preview and inspect use identical classification policy",()=>{
+  const recipe=normalizeRecipe(make({}, {criteria:{},filters:[],overrides:{}}));
+  for(const mode of ["preview","inspect"])assert.deepEqual(compileLocalProfile(raw,recipe,mode),reference(raw,recipe,mode));
+});
+test("local platform, no cloud URL, no downgrade",async()=>{
+  assert.equal(normalizeRecipe(make({platform:"ios",localdev:"true"})).query.platform,"windows");
+  assert.equal(normalizeRecipe(make({localdev:"true"})).query.localdev,undefined);
+  assert.throws(()=>normalizeRecipe({...make(),sourceKind:"url",source:"https://functions.yandexcloud.net/a"}),/CLOUD_GENERATOR/);
+  await assert.rejects(fetchSource("https://example.net/sub",{},async()=>new Response(null,{status:302,headers:{location:"http://example.net/"}})),/INVALID_SOURCE_URL/);
+  await assert.rejects(fetchSource("https://example.net/sub",{},async()=>new Response("x".repeat(MAX_SOURCE_BYTES+1))),/INVALID_SOURCE_SIZE/);
+});
+test("fresh source fallback and source-independent recipes",async()=>{
+  const seen=[];
+  const recipe={...make(),sourceKind:"url",source:"https://example.net/sub"};
+  const result=await generateLocalProfile(recipe,{fetcher:async(url,init)=>{seen.push([url.href,init.headers["User-Agent"]]);return seen.length===1?new Response("",{status:503}):new Response(raw);}});
+  assert.equal(result.origin,"legacy");
+  assert.deepEqual(seen,[["https://example.net/sub","Happ/6.4.0"],["https://example.net/sub","sing-box-LX"]]);
+  assert.equal(sourceHeaders("happ",variables)["X-Device-Os"],"Windows");
+  assert.equal((await generateLocalProfile(recipe,{snapshot:raw,fetcher:async()=>{throw Error("unexpected fetch")}})).origin,"snapshot");
+  await assert.rejects(generateLocalProfile(recipe,{fetcher:async()=>{throw Error("private URL")}}),/SOURCE_NETWORK_FAILED/);
+});
