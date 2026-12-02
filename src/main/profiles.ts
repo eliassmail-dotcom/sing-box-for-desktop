@@ -18,7 +18,7 @@ import type {
   ProfilesState,
 } from "../shared/ipc";
 import { writeApplicationCacheFile } from "./appCache";
-import { desktopService } from "./daemon";
+import { desktopService, managedService } from "./daemon";
 import { Preference, settingsDatabase } from "./database";
 import { serviceStartOptions } from "./settings";
 import { userAgent } from "./userAgent";
@@ -420,7 +420,7 @@ async function replaceGeneratedProfile(id: string, generated: GeneratedProfile, 
     if (liveAttempted) {
       try {
         if (previousActive !== null && selectedProfileId() === previousId) await startServiceWithContent(previousActive);
-        else if (!running && selectedProfileId() === previousId && desktopService !== null) await desktopService.stopService({});
+        else if (!running && selectedProfileId() === previousId && managedService !== null) await managedService.stopService({});
       } catch { rollbackFailed = true; }
     }
     throw new Error(rollbackFailed ? "GENERATOR_ROLLBACK_FAILED" : "GENERATOR_APPLY_FAILED_PREVIOUS_RESTORED");
@@ -764,7 +764,7 @@ const handlers: Record<
           if (attempted) {
             try {
               if (previousActive!==null && selectedProfileId()===previousId) await startServiceWithContent(previousActive);
-              else if (!wasRunning && desktopService!==null) await desktopService.stopService({});
+              else if (!wasRunning && managedService!==null) await managedService.stopService({});
             } catch { rollbackFailed=true; }
           }
           notifyChanged();reconfigureAutoUpdate();
@@ -789,8 +789,8 @@ const handlers: Record<
 
   async stopService(): Promise<void> {
     await runServiceOperation(async () => {
-      if (desktopService === null) throw new Error("daemon is not available");
-      await desktopService.stopService({});
+      if (managedService === null) throw new Error("daemon is not available");
+      await managedService.stopService({});
     });
   },
 

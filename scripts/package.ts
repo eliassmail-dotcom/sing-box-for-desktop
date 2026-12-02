@@ -599,6 +599,7 @@ async function main(): Promise<void> {
   verifyGoVersion();
   if (packageMode !== "win-architecture") {
     ensureGenerated();
+    runChecked("pnpm", ["typecheck"]);
   }
   switch (packageMode) {
     case "win":
