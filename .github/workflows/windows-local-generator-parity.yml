@@ -1,7 +1,7 @@
 name: Windows local generator parity
 on:
   push:
-    branches: [windows/local-generator-ios-parity]
+    branches: [windows/b92-dns-hijack]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,14 +15,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: eliassmail-dotcom/sing-box-for-apple
-          ref: f280cf4eb4c1bdafdb828d9a2f0ca5a60d0a8a9f
+          ref: 161a0dfefcb0d4ca32b0c264d61eb62865c1a178
           path: apple-reference
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Verify pinned B90 compiler and Windows source adapter
+      - name: Verify pinned alpha.66 compiler and Windows source adapter
         env:
           APPLE_COMPILER_PATH: apple-reference/ApplicationLibrary/LocalGenerator/LocalGeneratorBundle.swift
         run: node --test tests/local-generator.test.mjs

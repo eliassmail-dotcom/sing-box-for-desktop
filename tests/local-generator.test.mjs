@@ -16,21 +16,23 @@ function reference(raw,recipe,mode="generate"){
   if(typeof result.json==="string"){const graph=JSON.parse(result.json);delete graph.route?.auto_detect_interface;result.json=JSON.stringify(graph,null,2)+"\n";}
   return result;
 }
-test("exact Apple B90 compiler pin",()=>{
-  assert.equal(appleCompilerCommit,"f280cf4eb4c1bdafdb828d9a2f0ca5a60d0a8a9f");
+test("exact Apple alpha.66 compiler pin",()=>{
+  assert.equal(appleCompilerCommit,"161a0dfefcb0d4ca32b0c264d61eb62865c1a178");
   if(process.env.APPLE_COMPILER_PATH){
     const swift=readFileSync(process.env.APPLE_COMPILER_PATH,"utf8");
     assert.equal(compilerSource,swift.split('###"""')[1].split('"""###')[0]);
   }
 });
 test("Windows compiler parity and graph",()=>{
-  for(const query of [{},{white:"false"},{ruchain:"true",white:"true"},{gmode:"true",gemini_dns:"true"},{ip_race:"true"},{direct_frag:"true",sniff_guard:"true"},{fallback:"true",dedup:"true"},{tail:"true",tail_vpn:"true"},{finalmask:"extended"},{diag_log:"true",diag_timeout:"6"}]){
+  for(const query of [{},{white:"false"},{ruchain:"true",white:"true"},{gmode:"true",gemini_dns:"true"},{ip_race:"true"},{direct_frag:"true",sniff_guard:"true"},{fallback:"true",dedup:"true"},{tail:"true",tail_vpn:"true"},{corp:"true"},{corp_demo:"true"},{corp:"true",corp_demo:"true",tail:"true",tail_vpn:"true"},{finalmask:"extended"},{diag_log:"true",diag_timeout:"6"}]){
     const recipe=normalizeRecipe(make(query));
     const actual=compileLocalProfile(raw,recipe);
     assert.deepEqual(actual,reference(raw,recipe),JSON.stringify(query));
     assert.equal(actual.ok,true);
     const graph=JSON.parse(actual.json);
     assert.ok(graph.outbounds.length>0);
+    assert.deepEqual(graph.route.rules[1],{type:'logical',mode:'or',rules:[{protocol:'dns'},{port:53}],action:'hijack-dns'});
+    assert.deepEqual(graph.route.rules[0],{action:'sniff'});
     assert.notEqual(graph.route?.auto_detect_interface,true);
   }
 });
