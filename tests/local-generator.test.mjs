@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFileSync} from "node:fs";
-import {compilerSource,appleCompilerCommit} from "../src/main/localGeneratorBundle.mjs";
+import {createHash} from "node:crypto";
+import {compilerSource,appleCompilerCommit,appleCompilerBlob} from "../src/main/localGeneratorBundle.mjs";
 import {compileLocalProfile,generateLocalProfile,normalizeRecipe,fetchSource,sourceHeaders,MAX_SOURCE_BYTES,reconcileOverrides} from "../src/main/localGeneratorCompiler.mjs";
 const uuid="11111111-1111-4111-8111-111111111111";
 const node=(tag,server)=>({type:"vless",tag,server,server_port:443,uuid,tls:{enabled:true,server_name:server}});
@@ -19,7 +20,9 @@ function reference(raw,recipe,mode="generate"){
 test("exact Apple alpha.66 compiler pin",()=>{
   assert.equal(appleCompilerCommit,"161a0dfefcb0d4ca32b0c264d61eb62865c1a178");
   if(process.env.APPLE_COMPILER_PATH){
-    const swift=readFileSync(process.env.APPLE_COMPILER_PATH,"utf8");
+    const swift=readFileSync(process.env.APPLE_COMPILER_PATH,"utf8").replace(/\r\n/g,"\n");
+    const bytes=Buffer.from(swift,"utf8");
+    assert.equal(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"),appleCompilerBlob);
     assert.equal(compilerSource,swift.split('###"""')[1].split('"""###')[0]);
   }
 });
