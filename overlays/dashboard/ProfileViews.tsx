@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { createClient } from "@connectrpc/connect";
+import { StartedService } from "../gen/daemon/started_service_pb";
 
 import { formatRelativeTime } from "../api/format";
 import { describeError } from "../api/stream";
@@ -141,6 +143,8 @@ export function ProfileCard(props: { host: DesktopHost }) {
   const [showingQR, setShowingQR] = useState(false);
   const [showingQRS, setShowingQRS] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [clearingDNS, setClearingDNS] = useState(false);
+  const [dnsCleared, setDNSCleared] = useState(false);
   const [importRequest, setImportRequest] = useState<{
     fileName: string;
     data: Uint8Array;
@@ -180,6 +184,12 @@ export function ProfileCard(props: { host: DesktopHost }) {
           <MenuItem icon="download" onSelect={importFromFile}>
             {t("Import from File")}
           </MenuItem>
+          <MenuItem icon="sync" onSelect={() => {
+            if (clearingDNS) return;
+            setClearingDNS(true);
+            setDNSCleared(false);
+            void createClient(StartedService, host.transport).clearDNSCache({}).then(() => setDNSCleared(true)).catch(showError).finally(() => setClearingDNS(false));
+          }}>{clearingDNS ? "Очистка DNS…" : "Очистить DNS-кэш"}</MenuItem>
           {host.profiles.previewGenerator && <MenuItem icon="add" onSelect={() => setGenerating(true)}>Генератор JSON</MenuItem>}
           <MenuItem icon="edit" onSelect={() => setCreating(true)}>
             {t("Create Manually")}
@@ -187,6 +197,7 @@ export function ProfileCard(props: { host: DesktopHost }) {
         </OthersMenu>
       }
     >
+      {dnsCleared && <p role="status">DNS-кэш очищен</p>}
       {profiles.length === 0 ? (
         <p className={styles.profileEmpty}>{t("Empty profiles")}</p>
       ) : (
