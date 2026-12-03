@@ -5,10 +5,10 @@ import { Button, Dialog, Field, Toggle } from "../components/ui";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
-type Policy={criteria:Record<string,Rule[]>;filters:Rule[];overrides:Record<string,Manual>};
+type Policy=Record<string,unknown>&{criteria:Record<string,Rule[]>;filters:Rule[];overrides:Record<string,Manual>};
 const defaultVariables={EXCLUDED_NODE_NAME_PARTS:"Россия",WHITELIST_NODE_NAME_PARTS:"белый",RUSSIA_CHAIN_NODE_NAME_PARTS:"Россия",GEMINI_NODES:"Gemini"};
 const freshRecipe=():DesktopGeneratorRecipe=>({sourceKind:"url",source:"",query:{white:"true",platform:"windows"},variables:defaultVariables,policy:{criteria:{},filters:[],overrides:{}}});
-const policyFrom=(value:Record<string,unknown>):Policy=>({criteria:(value.criteria??{}) as Policy["criteria"],filters:(value.filters??[]) as Rule[],overrides:(value.overrides??{}) as Policy["overrides"]});
+const policyFrom=(value:Record<string,unknown>):Policy=>({...value,criteria:(value.criteria??{}) as Policy["criteria"],filters:(value.filters??[]) as Rule[],overrides:(value.overrides??{}) as Policy["overrides"]});
 const fields=[["name","Название"],["connectionName","Подключение"],["profileName","Профиль провайдера"],["protocol","Протокол"],["transport","Транспорт"],["security","Защита"],["server","Сервер"],["sni","SNI"],["port","Порт"]];
 const matches=[["contains","Содержит"],["exact","Равно"],["prefix","Начинается с"],["suffix","Заканчивается на"],["regex","Regex"],["range","Диапазон"]];
 const categories=[["white","Белые"],["russia","Россия"],["gemini","Gemini"],["exclude","Исключения"],["base","Основные"],["pool:base","Пул Основные"],["pool:white","Пул Белые"],["pool:russia","Пул Россия"],["pool:gemini","Пул Gemini"],["technical","Служебные профили"],["filters","Общие фильтры"]];

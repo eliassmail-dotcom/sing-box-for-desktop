@@ -17,8 +17,8 @@ function reference(raw,recipe,mode="generate"){
   if(typeof result.json==="string"){const graph=JSON.parse(result.json);delete graph.route?.auto_detect_interface;result.json=JSON.stringify(graph,null,2)+"\n";}
   return result;
 }
-test("exact Apple alpha.66 compiler pin",()=>{
-  assert.equal(appleCompilerCommit,"161a0dfefcb0d4ca32b0c264d61eb62865c1a178");
+test("exact Apple Config Studio 2.0 compiler pin",()=>{
+  assert.equal(appleCompilerCommit,"3fdd3bcd979e471d3649f8ee8a5002188c710b0f");
   if(process.env.APPLE_COMPILER_PATH){
     const swift=readFileSync(process.env.APPLE_COMPILER_PATH,"utf8").replace(/\r\n/g,"\n");
     const bytes=Buffer.from(swift,"utf8");
@@ -89,4 +89,15 @@ test("service operations serialize and recover after failure", async()=>{
   const second=enqueue(async()=>{order.push("stop");return 2;});
   await Promise.resolve();assert.deepEqual(order,["refresh"]);
   release();await rejected;assert.equal(await second,2);assert.deepEqual(order,["refresh","rollback","stop"]);
+});
+
+test("Config Studio policies survive desktop recipe and override reconciliation",()=>{
+  const policy={criteria:{},filters:[],overrides:{},services:[{id:"p1",title:"Example",enabled:true,conditionKind:"domain_suffix",values:["example.org"],outbound:"direct",dnsServers:[]}],addressGroups:[],topology:{version:1,groups:[],strategies:[],chains:[]},presetSelections:[{id:"google-gemini",enabled:true,dnsEnabled:true}],resources:{version:1,dnsServers:[],dnsSchemes:[],ruleSets:[]}};
+  const recipe=normalizeRecipe(make({},policy));
+  const actual=compileLocalProfile(raw,recipe);
+  assert.deepEqual(actual,reference(raw,recipe));
+  const graph=JSON.parse(actual.json);
+  assert.ok(graph.route.rules.some(rule=>rule.outbound==="direct"&&rule.domain_suffix?.includes("example.org")));
+  const reconciled=reconcileOverrides([],[],recipe.policy);
+  for(const key of ["services","addressGroups","topology","presetSelections","resources"])assert.deepEqual(reconciled.policy[key],policy[key]);
 });
