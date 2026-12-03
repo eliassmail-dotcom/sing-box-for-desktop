@@ -14,7 +14,7 @@ function reference(raw,recipe,mode="generate"){
   const c=vm.createContext({URL,URLSearchParams,TextEncoder,TextDecoder,atob,structuredClone});
   vm.runInContext(compilerSource,c);
   const result=JSON.parse(c.__localYcGenerator(JSON.stringify({raw,env:recipe.variables,query:recipe.query,policy:recipe.policy,mode})));
-  if(typeof result.json==="string"){const graph=JSON.parse(result.json);delete graph.route?.auto_detect_interface;result.json=JSON.stringify(graph,null,2)+"\n";}
+  if(typeof result.json==="string"){const graph=JSON.parse(result.json);graph.route.auto_detect_interface=true;for(const inbound of graph.inbounds??[])if(inbound.type==="tun")delete inbound.strict_route;result.json=JSON.stringify(graph,null,2)+"\n";}
   return result;
 }
 test("exact Apple Config Studio 2.0 compiler pin",()=>{
@@ -36,7 +36,10 @@ test("Windows compiler parity and graph",()=>{
     assert.ok(graph.outbounds.length>0);
     assert.deepEqual(graph.route.rules[1],{type:'logical',mode:'or',rules:[{protocol:'dns'},{port:53}],action:'hijack-dns'});
     assert.deepEqual(graph.route.rules[0],{action:'sniff'});
-    assert.notEqual(graph.route?.auto_detect_interface,true);
+    assert.equal(graph.route?.auto_detect_interface,true);
+    const tuns=graph.inbounds.filter(x=>x.type==='tun');
+    assert.ok(tuns.length>0);
+    assert.ok(tuns.every(tun=>!Object.hasOwn(tun,'strict_route')));
   }
 });
 test("preview and inspect use identical classification policy",()=>{
@@ -100,4 +103,17 @@ test("Config Studio policies survive desktop recipe and override reconciliation"
   assert.ok(graph.route.rules.some(rule=>rule.outbound==="direct"&&rule.domain_suffix?.includes("example.org")));
   const reconciled=reconcileOverrides([],[],recipe.policy);
   for(const key of ["services","addressGroups","topology","presetSelections","resources"])assert.deepEqual(reconciled.policy[key],policy[key]);
+});
+
+test("B95 Windows network safety: TUN bindings and LAN bypass on combined policy",()=>{
+  const query={corp:"true",corp_demo:"true",ruchain:"true",tail:"true",tail_vpn:"true",gmode:"true",gemini_dns:"true",localdev:"true",sniff_guard:"true",dedup:"true",fallback:"true"};
+  const recipe=normalizeRecipe(make(query));
+  assert.equal(recipe.query.localdev,undefined);
+  const result=compileLocalProfile(raw,recipe);
+  const graph=JSON.parse(result.json);
+  assert.equal(graph.route.auto_detect_interface,true);
+  const tun=graph.inbounds.find(x=>x.type==="tun");assert.ok(tun);
+  assert.equal(Object.hasOwn(tun,"strict_route"),false);
+  assert.deepEqual(graph.route.rules[1],{type:"logical",mode:"or",rules:[{protocol:"dns"},{port:53}],action:"hijack-dns"});
+  assert.deepEqual(result,reference(raw,recipe));
 });

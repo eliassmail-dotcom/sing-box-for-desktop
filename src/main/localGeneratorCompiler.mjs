@@ -98,11 +98,17 @@ export function compileLocalProfile(raw, input, mode="generate") {
     try { if (!plain(JSON.parse(result.json))) fail("INVALID_JSON_OUTPUT"); }
     catch { fail("INVALID_JSON_OUTPUT"); }
   } else if (!Array.isArray(result.catalog)) fail("INVALID_CATALOG_OUTPUT");
-  // Windows B90 policy: the daemon owns interface selection, not the config.
-  // Keep the shared Apple compiler byte-identical and apply this explicit platform delta.
+  // Windows B95: the daemon does not inject auto_detect_interface. Live
+  // V2fix/V2fix2 acceptance established that the TUN requires interface
+  // auto-detection and must not inherit iOS strict_route (VPN/LAN loop).
+  // This is the only platform delta; the portable compiler remains pinned.
   if (typeof result.json === "string") {
     const graph = JSON.parse(result.json);
-    if (plain(graph.route)) delete graph.route.auto_detect_interface;
+    if (!plain(graph.route)) fail("INVALID_JSON_OUTPUT");
+    graph.route.auto_detect_interface = true;
+    for (const inbound of graph.inbounds ?? []) {
+      if (inbound.type === "tun") delete inbound.strict_route;
+    }
     result.json = JSON.stringify(graph, null, 2) + "\n";
   }
   return result;
