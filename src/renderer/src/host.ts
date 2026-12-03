@@ -87,6 +87,7 @@ export function createDesktopHost(): DesktopHost {
       getState: () => bridge.daemon.getState(),
       onStateChanged: (listener) => bridge.daemon.onStateChanged(listener),
       retryConnection: () => bridge.daemon.retryConnection(),
+      clearDNSCache: () => desktopApi.clearDNSCache(),
     },
     terminal: {
       openWindow: (route) => {

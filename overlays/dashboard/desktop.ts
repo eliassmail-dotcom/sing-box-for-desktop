@@ -240,6 +240,7 @@ export interface DesktopHost {
     getState(): Promise<DaemonConnectionState>;
     onStateChanged(listener: (state: DaemonConnectionState) => void): () => void;
     retryConnection(): void;
+    clearDNSCache?(): Promise<void>;
   };
   terminal: {
     openWindow(route: string): void;

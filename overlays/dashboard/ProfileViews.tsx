@@ -1,6 +1,4 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { createClient } from "@connectrpc/connect";
-import { StartedService } from "../gen/daemon/started_service_pb";
 
 import { formatRelativeTime } from "../api/format";
 import { describeError } from "../api/stream";
@@ -184,12 +182,12 @@ export function ProfileCard(props: { host: DesktopHost }) {
           <MenuItem icon="download" onSelect={importFromFile}>
             {t("Import from File")}
           </MenuItem>
-          <MenuItem icon="sync" onSelect={() => {
-            if (clearingDNS) return;
+          {host.daemon.clearDNSCache && <MenuItem icon="sync" onSelect={() => {
+            if (clearingDNS || !host.daemon.clearDNSCache) return;
             setClearingDNS(true);
             setDNSCleared(false);
-            void createClient(StartedService, host.transport).clearDNSCache({}).then(() => setDNSCleared(true)).catch(showError).finally(() => setClearingDNS(false));
-          }}>{clearingDNS ? "Очистка DNS…" : "Очистить DNS-кэш"}</MenuItem>
+            void host.daemon.clearDNSCache().then(() => setDNSCleared(true)).catch(showError).finally(() => setClearingDNS(false));
+          }}>{clearingDNS ? "Очистка DNS…" : "Очистить DNS-кэш"}</MenuItem>}
           {host.profiles.previewGenerator && <MenuItem icon="add" onSelect={() => setGenerating(true)}>Генератор JSON</MenuItem>}
           <MenuItem icon="edit" onSelect={() => setCreating(true)}>
             {t("Create Manually")}
