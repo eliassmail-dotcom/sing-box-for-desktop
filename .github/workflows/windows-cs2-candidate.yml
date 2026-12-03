@@ -8,7 +8,7 @@ permissions:
   actions: read
 concurrency:
   group: windows-xv-cs2
-  cancel-in-progress: true
+  cancel-in-progress: false
 env:
   CORE_PREFLIGHT_RUN: '46867681030'
   CORE_PREFLIGHT_SHA: af940956267f022b11dd96e7c09d3eb8fff9ee86
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: eliassmail-dotcom/sing-box-for-apple
-          ref: 14c79ce3f0d699cf4d0d1ff0c43ce40acc8f5c54
+          ref: 967e6ad1897234ba0b6c411cd816a044f5dc7527
           path: apple-compiler
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -239,7 +239,7 @@ jobs:
           $records = @(Get-ChildItem review -File | ForEach-Object {
             [ordered]@{name=$_.Name;bytes=$_.Length;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash;authenticode=if($_.Extension -eq '.exe'){(Get-AuthenticodeSignature $_.FullName).Status.ToString()}else{$null}}
           })
-          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;icon_blob='47cc61d6e1c7864df21d40f2b070781fa4003b8f';icon_source='Branding/xv-windows-1024.png';dashboard_sha=(git -C dashboard rev-parse HEAD);local_generator_apple_sha='14c79ce3f0d699cf4d0d1ff0c43ce40acc8f5c54';local_generator_version='2.0.0-alpha.66+cs2';gui_version='1.14.7-lx.44-b94';version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$false;signing_mode=$env:XV_SIGNING_MODE;signer_thumbprint=$env:XV_SIGNING_THUMBPRINT;canonical_daemon_sha256=$env:XV_CANONICAL_CORE_SHA256;signed_daemon_sha256=$signedHash;runtime_authenticode='unchanged pinned B90 LX44 core source; same xv identity verified; local generator runtime acceptance pending';files=$records}
+          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;icon_blob='47cc61d6e1c7864df21d40f2b070781fa4003b8f';icon_source='Branding/xv-windows-1024.png';dashboard_sha=(git -C dashboard rev-parse HEAD);local_generator_apple_sha='967e6ad1897234ba0b6c411cd816a044f5dc7527';local_generator_version='2.0.0-alpha.66+cs2';gui_version='1.14.7-lx.44-b94';version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$false;signing_mode=$env:XV_SIGNING_MODE;signer_thumbprint=$env:XV_SIGNING_THUMBPRINT;canonical_daemon_sha256=$env:XV_CANONICAL_CORE_SHA256;signed_daemon_sha256=$signedHash;runtime_authenticode='unchanged pinned B90 LX44 core source; same xv identity verified; local generator runtime acceptance pending';files=$records}
           $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 review/build-manifest.json
           Get-ChildItem review -File | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() )  $($_.Name)" } | Set-Content -Encoding ascii review/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
