@@ -92,7 +92,7 @@ test("service operations serialize and recover after failure", async()=>{
 });
 
 test("Config Studio policies survive desktop recipe and override reconciliation",()=>{
-  const policy={criteria:{},filters:[],overrides:{},services:[{id:"p1",title:"Example",enabled:true,conditionKind:"domain_suffix",values:["example.org"],outbound:"direct",dnsServers:[]}],addressGroups:[],topology:{version:1,groups:[],strategies:[],chains:[]},presetSelections:[{id:"google-gemini",enabled:true,dnsEnabled:true}],resources:{version:1,dnsServers:[],dnsSchemes:[],ruleSets:[]}};
+  const policy={criteria:{},filters:[],overrides:{},services:[{id:"p1",title:"Example",enabled:true,conditionKind:"domain_suffix",values:["example.org"],outbound:"direct",reject:false,dnsServers:[]}],addressGroups:[],topology:{version:1,groups:[],strategies:[],chains:[]},presetSelections:[{id:"google-gemini",enabled:true,dnsEnabled:true}],resources:{version:1,dnsServers:[],dnsSchemes:[],ruleSets:[]}};
   const recipe=normalizeRecipe(make({},policy));
   const actual=compileLocalProfile(raw,recipe);
   assert.deepEqual(actual,reference(raw,recipe));
