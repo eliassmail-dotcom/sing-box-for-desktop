@@ -1,18 +1,18 @@
-name: Windows xv GUI CS2 B96 candidate — local JSON generator
+name: Windows xv GUI CS2 B103 parity candidate
 on:
   push:
-    branches: [windows/b96-lx47-stability]
+    branches: [windows/b103-cs2-parity]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: windows-xv-b96-stability
+  group: windows-xv-b103-parity
   cancel-in-progress: false
 env:
-  CORE_PREFLIGHT_RUN: '47146042216'
-  CORE_PREFLIGHT_SHA: f149c7f49283402e414c184a112c5fff995947fa
-  CORE_TAG: v1.14.7-lx.47-b96-windows
+  CORE_PREFLIGHT_RUN: '48045094986'
+  CORE_PREFLIGHT_SHA: d424fe2033c896d72418e08cb06a6cb78fcd986f
+  CORE_TAG: v1.14.8-xv-b103-windows
   APPLE_SHA: ccf8b5b2d246c8564390e03aa5fa721e03bbc683
   XV_UNSIGNED_WINDOWS: '0'
   XV_EXPECTED_THUMBPRINT: '7187F6DCC261A4ABF48282CFF27448774D198118'
@@ -26,15 +26,15 @@ jobs:
     outputs:
       core_sha: ${{ steps.pin.outputs.sha }}
     steps:
-      - name: Require immutable B96 preflight core commit
+      - name: Require immutable B102 security preflight core commit
         id: pin
         run: |
           set -euo pipefail
-          # B96 preflight 47146042216 (integrate + materialize) was independently
-          # verified SUCCESS; this LX47 build must use that exact immutable commit.
+          # B102 security preflight 48045094986 (integrate + materialize) was independently
+          # verified SUCCESS; this B103 parity build must use that exact immutable commit.
           # Do not rely on the unauthenticated Actions REST quota for repeated UI builds.
-          expected=c87b903f1ac56ce83d16f7c899cd8a893faeac55
-          sha="$(git ls-remote --exit-code https://github.com/eliassmail-dotcom/sing-box.git "refs/heads/prepared/yc-lx47-b95-run-$CORE_PREFLIGHT_RUN" | awk '{print $1}')"
+          expected=9f99a5fba879ae58225ba8e3247237ee43b650a8
+          sha="$(git ls-remote --exit-code https://github.com/eliassmail-dotcom/sing-box.git "refs/heads/prepared/yc-b102-security-run-$CORE_PREFLIGHT_RUN" | awk '{print $1}')"
           test "$sha" = "$expected"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
   candidate:
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: eliassmail-dotcom/sing-box-for-apple
-          ref: 967e6ad1897234ba0b6c411cd816a044f5dc7527
+          ref: 64a5d46ca8856278128ccdf4c3e028c581542c21
           path: apple-compiler
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -101,7 +101,7 @@ jobs:
           if ((git -C ../sing-box rev-parse "$env:CORE_TAG^{commit}") -ne $env:CORE_SHA) { throw 'Wrong core tag' }
           if ((git -C ../sing-box describe --tags --exact-match) -ne $env:CORE_TAG) { throw 'Unexpected core version tag' }
           $desktopVersion = (Get-Content version.json -Raw | ConvertFrom-Json).version
-          if ($desktopVersion -ne '1.14.7-lx.47-b96') { throw "Unexpected desktop version: $desktopVersion" }
+          if ($desktopVersion -ne '1.14.8-xv-b103') { throw "Unexpected desktop version: $desktopVersion" }
           if ((git -C ../apple rev-parse HEAD) -ne $env:APPLE_SHA) { throw 'Wrong icon source' }
           git -C ../sing-box submodule status --recursive
           git submodule status --recursive
@@ -123,6 +123,8 @@ jobs:
           test -n "$tags"
           go test -race -count=1 -timeout=15m -ldflags '-checklinkname=0' -tags "$tags" ./adapter/outbound/ ./common/lxsniffguard/ ./common/tls/ ./common/dialer/ ./common/urltest/ ./protocol/vless/ ./protocol/group/ ./option/ ./dns/ ./dns/transport/ ./daemon/ ./common/stun/
           go test -race -count=5 -timeout=10m -ldflags '-checklinkname=0' -tags "$tags" -run '^Test(Degrade_|Tick_|VLESSSniffGuardPreservesActualWarmup)' ./protocol/group/ ./protocol/vless/
+          go test -race -count=20 -timeout=5m -ldflags '-checklinkname=0' -tags "$tags" ./dns/transport/ -run '^(TestYCUDPSizeUpdateWaitsForReset|TestLxUDPFirstPairLargeEDNS0)$'
+          go test -race -count=2 -timeout=10m -ldflags '-checklinkname=0' -tags "$tags" ./protocol/group/ -run 'Test(B101Cycle|B100CycleRefresh|LXCycle|B54Priority)'
           git diff --exit-code
       - name: Generate and verify transparent xv icon resources
         run: |
@@ -174,7 +176,7 @@ jobs:
           "XV_SIGNING_MODE=persistent" >> $env:GITHUB_ENV
           "XV_SIGNING_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
           Write-Output "Signing mode: persistent; public thumbprint: $($cert.Thumbprint)"
-      - name: Build x64 NSIS local-generator candidate using exact canonical B96 core
+      - name: Build x64 NSIS local-generator candidate using exact accepted B102 security foundation
         env:
           # Self-signed xv certs cannot obtain a public RFC3161 timestamp.
           ELECTRON_BUILDER_OFFLINE: 'true'
@@ -193,7 +195,7 @@ jobs:
           $installer = @(Get-ChildItem release -File -Filter 'SFW-*-x64.exe')
           if ($installer.Count -ne 1) { throw 'Expected one x64 installer' }
           $version = (& $daemon version | Out-String).Trim()
-          if ($LASTEXITCODE -or $version -notmatch '1\.14\.7-lx\.47-b96-windows') { throw "Unexpected daemon version: $version" }
+          if ($LASTEXITCODE -or $version -notmatch '1\.14\.8-xv-b103-windows') { throw "Unexpected daemon version: $version" }
           # afterPack checks byte equality before signing. Authenticode changes the file hash.
           $canonicalHash = (Get-FileHash $staged -Algorithm SHA256).Hash
           $signedHash = (Get-FileHash $daemon -Algorithm SHA256).Hash
@@ -249,12 +251,12 @@ jobs:
           $records = @(Get-ChildItem review -File | ForEach-Object {
             [ordered]@{name=$_.Name;bytes=$_.Length;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash;authenticode=if($_.Extension -eq '.exe'){(Get-AuthenticodeSignature $_.FullName).Status.ToString()}else{$null}}
           })
-          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;icon_blob='47cc61d6e1c7864df21d40f2b070781fa4003b8f';icon_source='Branding/xv-windows-1024.png';dashboard_sha=(git -C dashboard rev-parse HEAD);local_generator_apple_sha='967e6ad1897234ba0b6c411cd816a044f5dc7527';local_generator_version='2.0.0-alpha.66+cs2';gui_version='1.14.7-lx.47-b96';version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$false;signing_mode=$env:XV_SIGNING_MODE;signer_thumbprint=$env:XV_SIGNING_THUMBPRINT;canonical_daemon_sha256=$env:XV_CANONICAL_CORE_SHA256;signed_daemon_sha256=$signedHash;runtime_authenticode='verified LX47 stability core source; same xv identity verified; local generator runtime acceptance pending';files=$records}
+          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;icon_blob='47cc61d6e1c7864df21d40f2b070781fa4003b8f';icon_source='Branding/xv-windows-1024.png';dashboard_sha=(git -C dashboard rev-parse HEAD);local_generator_apple_sha='64a5d46ca8856278128ccdf4c3e028c581542c21';local_generator_version='2.0.0+cs2-b101';gui_version='1.14.8-xv-b103';version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$false;signing_mode=$env:XV_SIGNING_MODE;signer_thumbprint=$env:XV_SIGNING_THUMBPRINT;canonical_daemon_sha256=$env:XV_CANONICAL_CORE_SHA256;signed_daemon_sha256=$signedHash;runtime_authenticode='verified B102 security source, including B100/B101 rotation; same xv identity verified; local generator runtime acceptance pending';files=$records}
           $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 review/build-manifest.json
           Get-ChildItem review -File | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() )  $($_.Name)" } | Set-Content -Encoding ascii review/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: xv-gui-b96-windows-x64-SIGNED-local-generator-review-only
+          name: xv-gui-b103-windows-x64-SIGNED-local-generator-review-only
           path: desktop/review/
           if-no-files-found: error
           retention-days: 7

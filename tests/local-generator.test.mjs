@@ -14,11 +14,11 @@ function reference(raw,recipe,mode="generate"){
   const c=vm.createContext({URL,URLSearchParams,TextEncoder,TextDecoder,atob,structuredClone});
   vm.runInContext(compilerSource,c);
   const result=JSON.parse(c.__localYcGenerator(JSON.stringify({raw,env:recipe.variables,query:recipe.query,policy:recipe.policy,mode})));
-  if(typeof result.json==="string"){const graph=JSON.parse(result.json);delete graph.route?.auto_detect_interface;result.json=JSON.stringify(graph,null,2)+"\n";}
+  if(typeof result.json==="string"){const graph=JSON.parse(result.json);graph.route.auto_detect_interface=true;for(const inbound of graph.inbounds??[])if(inbound.type==="tun")delete inbound.strict_route;result.json=JSON.stringify(graph,null,2)+"\n";}
   return result;
 }
 test("exact Apple Config Studio 2.0 compiler pin",()=>{
-  assert.equal(appleCompilerCommit,"967e6ad1897234ba0b6c411cd816a044f5dc7527");
+  assert.equal(appleCompilerCommit,"64a5d46ca8856278128ccdf4c3e028c581542c21");
   if(process.env.APPLE_COMPILER_PATH){
     const swift=readFileSync(process.env.APPLE_COMPILER_PATH,"utf8").replace(/\r\n/g,"\n");
     const bytes=Buffer.from(swift,"utf8");
@@ -36,7 +36,9 @@ test("Windows compiler parity and graph",()=>{
     assert.ok(graph.outbounds.length>0);
     assert.deepEqual(graph.route.rules[1],{type:'logical',mode:'or',rules:[{protocol:'dns'},{port:53}],action:'hijack-dns'});
     assert.deepEqual(graph.route.rules[0],{action:'sniff'});
-    assert.notEqual(graph.route?.auto_detect_interface,true);
+    assert.equal(graph.route?.auto_detect_interface,true);
+    assert.ok(graph.inbounds.some(inbound=>inbound.type==="tun"));
+    assert.ok(graph.inbounds.filter(inbound=>inbound.type==="tun").every(inbound=>!Object.hasOwn(inbound,"strict_route")));
   }
 });
 test("preview and inspect use identical classification policy",()=>{
@@ -100,4 +102,17 @@ test("Config Studio policies survive desktop recipe and override reconciliation"
   assert.ok(graph.route.rules.some(rule=>rule.outbound==="direct"&&rule.domain_suffix?.includes("example.org")));
   const reconciled=reconcileOverrides([],[],recipe.policy);
   for(const key of ["services","addressGroups","topology","presetSelections","resources"])assert.deepEqual(reconciled.policy[key],policy[key]);
+});
+
+test("B101 compound fallback aliases are named by explicit provider pair",()=>{
+  const leaf=(tag,host)=>({tag,protocol:"vless",settings:{vnext:[{address:host,port:443,users:[{id:uuid,encryption:"none"}]}]},streamSettings:{network:"tcp",security:"tls",tlsSettings:{serverName:"primary.example.net"}}});
+  const composite=JSON.stringify([{remarks:"Country",outbounds:[leaf("proxy","primary.example.net"),leaf("fb_-2","backup.example.net"),{tag:"direct",protocol:"freedom"}],routing:{balancers:[{tag:"main_balancer",selector:["proxy"],fallbackTag:"fb_-2",strategy:{type:"leastLoad",settings:{maxRTT:"2s",expected:1,baselines:["1s"]}}}],rules:[{type:"field",network:"tcp,udp",balancerTag:"main_balancer"}]}}]);
+  const recipe=normalizeRecipe({...make({fallback:"true",dedup:"true"}),source:composite});
+  const result=compileLocalProfile(composite,recipe);
+  assert.deepEqual(result,reference(composite,recipe));
+  const graph=JSON.parse(result.json);
+  assert.ok(graph.outbounds.some(n=>n.server==="primary.example.net"));
+  assert.ok(graph.outbounds.some(n=>n.server==="backup.example.net"));
+  assert.ok(!graph.outbounds.some(n=>/^fb[_ -]*\d/i.test(n.tag)));
+  assert.equal(graph.route.auto_detect_interface,true);
 });

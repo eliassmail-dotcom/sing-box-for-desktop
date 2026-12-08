@@ -98,11 +98,15 @@ export function compileLocalProfile(raw, input, mode="generate") {
     try { if (!plain(JSON.parse(result.json))) fail("INVALID_JSON_OUTPUT"); }
     catch { fail("INVALID_JSON_OUTPUT"); }
   } else if (!Array.isArray(result.catalog)) fail("INVALID_CATALOG_OUTPUT");
-  // Windows B90 policy: the daemon owns interface selection, not the config.
-  // Keep the shared Apple compiler byte-identical and apply this explicit platform delta.
+  // Keep the compiler byte-identical with iOS and alpha.68. B93/B95
+  // Windows acceptance requires automatic interface selection and no
+  // strict_route on the TUN inbound (otherwise LAN can be blocked).
   if (typeof result.json === "string") {
     const graph = JSON.parse(result.json);
-    if (plain(graph.route)) delete graph.route.auto_detect_interface;
+    if (plain(graph.route)) graph.route.auto_detect_interface = true;
+    for (const inbound of graph.inbounds ?? []) {
+      if (inbound.type === "tun") delete inbound.strict_route;
+    }
     result.json = JSON.stringify(graph, null, 2) + "\n";
   }
   return result;
