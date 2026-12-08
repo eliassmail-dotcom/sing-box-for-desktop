@@ -26,7 +26,7 @@ jobs:
     outputs:
       core_sha: ${{ steps.pin.outputs.sha }}
     steps:
-      - name: Require immutable B102 security preflight core commit
+      - name: Require immutable accepted B102 security core commit
         id: pin
         run: |
           set -euo pipefail
