@@ -35,7 +35,9 @@ const WINDOWS_UPDATE_ARCHITECTURES: Partial<Record<NodeJS.Architecture, string[]
 };
 const updateArchitectureTokens = WINDOWS_UPDATE_ARCHITECTURES[process.arch];
 // A fork must never replace its custom core with an upstream installer.
-const UPDATES_SUPPORTED = process.platform === "win32" && updateArchitectureTokens !== undefined && !__APP_VERSION__.includes("-lx.");
+// No xv release feed is published yet. Never offer an upstream installer to an xv build.
+const CUSTOM_BUILD = /-(?:lx\.|xv(?:-|\.))/.test(__APP_VERSION__);
+const UPDATES_SUPPORTED = process.platform === "win32" && updateArchitectureTokens !== undefined && !CUSTOM_BUILD;
 const APP_IS_PRERELEASE = prerelease(__APP_VERSION__) !== null;
 
 function parseString(value: unknown): string {
@@ -91,7 +93,7 @@ function updatesState(): UpdatesState {
   return {
     supported: UPDATES_SUPPORTED,
     track: currentTrack(),
-    checkUpdateEnabled: checkUpdateEnabledPreference.get(),
+    checkUpdateEnabled: UPDATES_SUPPORTED && checkUpdateEnabledPreference.get(),
     prompted: updateCheckPromptedPreference.get(),
     info: runtime.info,
     checking: runtime.checking,
@@ -540,6 +542,9 @@ export function registerUpdates(): void {
 
 export async function runStartupUpdateCheck(present: () => void): Promise<void> {
   if (!UPDATES_SUPPORTED) {
+    if (CUSTOM_BUILD) {
+      setUpdateInfo(null);
+    }
     return;
   }
   const shouldPresentCached = loadCachedUpdate();
