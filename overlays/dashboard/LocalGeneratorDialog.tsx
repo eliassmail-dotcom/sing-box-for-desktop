@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
@@ -39,6 +39,29 @@ const makeId=()=>crypto.randomUUID().toUpperCase();
 const pairs=(values:string[])=>values.map(v=>[v,v]);
 const choices=(rows:StudioObject[])=>rows.map(x=>[str(x.id),str(x.title,str(x.id))]);
 const withCurrent=(options:string[][],value:string)=>options.some(([v])=>v===value)||!value?options:[...options,[value,value+" · отсутствует"]];
+// Inspect the validated effective graph, never expose endpoints, credentials
+// or source URLs in diagnostics. This is a static view, not a live DNS probe.
+function GraphDiagnostics({json}:{json:string}){
+  const graph=useMemo(()=>{
+    try{
+      const root=object(JSON.parse(json)),dns=object(root.dns),route=object(root.route);
+      const servers=objects(dns.servers),nodes=[...objects(root.outbounds),...objects(root.endpoints)];
+      const resolver=(v:unknown)=>typeof v==="string"?v:str(object(v).server);
+      const deps=(items:StudioObject[])=>items.map(n=>({tag:str(n.tag),type:str(n.type),detour:str(n.detour),resolver:resolver(n.domain_resolver),members:strings(n.servers)}));
+      return {dnsFinal:str(dns.final),routeFinal:str(route.final),bootstrap:resolver(route.default_domain_resolver),dnsRules:objects(dns.rules).length,routeRules:objects(route.rules).length,ruleSets:objects(route.rule_set).length,servers:deps(servers),chains:deps(nodes.filter(n=>str(n.detour)||n.type==="chain")),groups:nodes.filter(n=>n.type==="urltest"||n.type==="selector").length};
+    }catch{return null;}
+  },[json]);
+  if(!graph)return null;
+  return <details><summary>DNS и маршрутизация · проверенный граф</summary>
+    <p>DNS по умолчанию: {graph.dnsFinal||"Не задан явно"} · bootstrap: {graph.bootstrap||"Не задан явно"}</p>
+    <p>Маршрут по умолчанию: {graph.routeFinal||"Не задан явно"} · правил DNS: {graph.dnsRules} · правил маршрутизации: {graph.routeRules} · наборов: {graph.ruleSets} · групп: {graph.groups}</p>
+    <div style={{maxHeight:180,overflowY:"auto"}}>{graph.servers.map((n,i)=><div key={n.tag+":"+i}>
+      <strong>{n.tag||"DNS"}</strong> · {n.type}{n.detour&&" · через "+n.detour}{n.resolver&&" · разрешение "+n.resolver}{n.members.length>0&&" · "+n.members.join(", ")}
+    </div>)}</div>
+    {graph.chains.length>0&&<details><summary>Цепочки и detour · {graph.chains.length}</summary><div style={{maxHeight:180,overflowY:"auto"}}>{graph.chains.map((n,i)=><div key={n.tag+":"+i}>{n.tag} · {n.type}{n.detour&&" → "+n.detour}{n.resolver&&" · DNS "+n.resolver}</div>)}</div></details>}
+    <p style={{fontSize:12,color:"var(--text-faint)"}}>Это параметры сформированного JSON; фактическое состояние соединения может отличаться.</p>
+  </details>;
+}
 type StudioFields=(row:StudioObject,patch:(delta:StudioObject)=>void)=>ReactNode;
 function StudioList({title,rows,onChange,make,children}:{title:string;rows:StudioObject[];onChange:(rows:StudioObject[])=>void;make:()=>StudioObject;children:StudioFields}){
   const move=(i:number,delta:number)=>{const next=[...rows],j=i+delta;if(j<0||j>=next.length)return;[next[i],next[j]]=[next[j],next[i]];onChange(next);};
@@ -260,6 +283,7 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
           <Button onClick={()=>void apply(false)}>Создать / обновить профиль</Button>
           <Button variant="primary" onClick={()=>void apply(true)}>Применить и запустить</Button>
         </div>
+        {preview.json&&<GraphDiagnostics json={preview.json}/>}
         {showJSON&&<pre style={{maxHeight:240,overflow:"auto",whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{preview.json}</pre>}
       </details>}
       {catalog&&!preview&&<p>Параметры изменились. Сформируйте JSON заново перед применением.</p>}
