@@ -14,6 +14,21 @@
     {
       "path": "src/views/LocalGeneratorDialog.tsx",
       "overlay": "LocalGeneratorDialog.tsx"
+    },
+    {
+      "path": "proto/daemon/started_service.proto",
+      "baseBlob": "ed5f9f012cd454ea5be6d2df0c6541fe4fc3f985",
+      "overlay": "started_service.proto"
+    },
+    {
+      "path": "src/views/GroupsView.tsx",
+      "baseBlob": "94ce5d01aae3b0769149d069cbf4642386d3685e",
+      "overlay": "GroupsView.tsx"
+    },
+    {
+      "path": "src/views/TailscaleView.tsx",
+      "baseBlob": "03d02861d9fc42d970a72e7c829a2f94550992df",
+      "overlay": "TailscaleView.tsx"
     }
   ]
 }
