@@ -1,0 +1,282 @@
+name: Windows xv GUI B106 Config Studio transaction candidate
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/windows-b106-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: windows-xv-b106-config-studio
+  cancel-in-progress: false
+env:
+  DESKTOP_SHA: 10acc7cb67cc6737767cd14a779ca7b7cbc6859e
+  CORE_PREFLIGHT_RUN: '48501051029'
+  CORE_PREFLIGHT_SHA: 58e4ced8dbec487c2dd304a59e6a716b6525ae5e
+  CORE_TAG: v1.14.8-xv-b106-windows
+  APPLE_SHA: ccf8b5b2d246c8564390e03aa5fa721e03bbc683
+  XV_UNSIGNED_WINDOWS: '0'
+  XV_EXPECTED_THUMBPRINT: '7187F6DCC261A4ABF48282CFF27448774D198118'
+  XV_VERIFY_PACKED_CORE: '1'
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  GOFLAGS: '-mod=readonly'
+jobs:
+  verify-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      core_sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - name: Require exact successful B105 connection preflight
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=eliassmail-dotcom/sing-box
+          test "$(gh api "repos/$repo/actions/runs/$CORE_PREFLIGHT_RUN" --jq .head_sha)" = "$CORE_PREFLIGHT_SHA"
+          gh run watch "$CORE_PREFLIGHT_RUN" --repo "$repo" --exit-status --interval 20
+          sha="$(git ls-remote --exit-code https://github.com/$repo.git "refs/heads/prepared/yc-b105-verified-run-$CORE_PREFLIGHT_RUN" | awk '{print $1}')"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "repos/$repo/commits/$sha" --jq '.parents[0].sha')" = d47b64093f4ef2ad43860a398a7208ecb5a1d640
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+  candidate:
+    needs: verify-core
+    env:
+      CORE_SHA: ${{ needs.verify-core.outputs.core_sha }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.DESKTOP_SHA }}
+          path: desktop
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: eliassmail-dotcom/sing-box
+          ref: ${{ needs.verify-core.outputs.core_sha }}
+          path: sing-box
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: eliassmail-dotcom/sing-box-for-apple
+          ref: ccf8b5b2d246c8564390e03aa5fa721e03bbc683
+          path: apple
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: eliassmail-dotcom/sing-box-for-apple
+          ref: 64a5d46ca8856278128ccdf4c3e028c581542c21
+          path: apple-compiler
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.7.0'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.13.0'
+          package_json_file: desktop/package.json
+          run_install: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source revisions and toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:DESKTOP_SHA) { throw 'Wrong desktop revision' }
+          if ((git -C ../sing-box rev-parse HEAD) -ne $env:CORE_SHA) { throw 'Wrong core revision' }
+          git -C ../sing-box show-ref --verify --quiet "refs/tags/$env:CORE_TAG"
+          if ($LASTEXITCODE -eq 1) {
+            git -C ../sing-box tag $env:CORE_TAG $env:CORE_SHA
+            if ($LASTEXITCODE) { throw 'Failed to stamp exact verified source locally' }
+          } elseif ($LASTEXITCODE) { throw 'Unable to inspect version tag' }
+          if ((git -C ../sing-box rev-parse "$env:CORE_TAG^{commit}") -ne $env:CORE_SHA) { throw 'Wrong core tag' }
+          if ((git -C ../sing-box describe --tags --exact-match) -ne $env:CORE_TAG) { throw 'Unexpected core version tag' }
+          $desktopVersion = (Get-Content version.json -Raw | ConvertFrom-Json).version
+          if ($desktopVersion -ne '1.14.8-xv-b106') { throw "Unexpected desktop version: $desktopVersion" }
+          if ((git -C ../apple rev-parse HEAD) -ne $env:APPLE_SHA) { throw 'Wrong icon source' }
+          git -C ../sing-box submodule status --recursive
+          git submodule status --recursive
+          node --version
+          pnpm --version
+          $expectedGo = (Get-Content ../sing-box/go.version -Raw).Trim()
+          if ((go env GOVERSION) -ne $expectedGo) { throw 'Go version differs from pinned core' }
+          go version
+          rustup update stable
+          if ($LASTEXITCODE) { throw 'Rust toolchain setup failed' }
+          rustup default stable
+          rustc --version
+      - name: Native Windows regression using production tags
+        shell: bash
+        working-directory: sing-box
+        run: |
+          set -euo pipefail
+          tags="$(sed -n 's/^LX_TAGS ?= //p' Makefile.lx | tr -d '\r')"
+          test -n "$tags"
+          go test -race -count=1 -timeout=15m -ldflags '-checklinkname=0' -tags "$tags" ./adapter/outbound/ ./common/lxsniffguard/ ./common/tls/ ./common/dialer/ ./common/urltest/ ./protocol/vless/ ./protocol/group/ ./option/ ./dns/ ./dns/transport/ ./daemon/ ./common/stun/
+          go test -race -count=5 -timeout=10m -ldflags '-checklinkname=0' -tags "$tags" -run '^Test(Degrade_|Tick_|VLESSSniffGuardPreservesActualWarmup)' ./protocol/group/ ./protocol/vless/
+          go test -race -count=20 -timeout=5m -ldflags '-checklinkname=0' -tags "$tags" ./dns/transport/ -run '^(TestYCUDPSizeUpdateWaitsForReset|TestLxUDPFirstPairLargeEDNS0)$'
+          go test -race -count=2 -timeout=10m -ldflags '-checklinkname=0' -tags "$tags" ./protocol/group/ -run 'Test(B101Cycle|B100CycleRefresh|LXCycle|B54Priority)'
+          go test -race -count=1 -timeout=15m -ldflags '-checklinkname=0' -tags "$tags" ./common/ipset/... ./common/srs/... ./route/... ./transport/v2raygrpclite/... ./transport/v2rayxhttp/... ./common/sniff/... ./common/settings/...
+          go test -race -count=20 -timeout=5m -ldflags '-checklinkname=0' -tags "$tags" ./transport/v2raygrpclite/ -run '^TestFailedDialUnblocksPendingWrite$'
+          go test -race -count=20 -timeout=10m -ldflags '-checklinkname=0' -tags "$tags" ./protocol/group/ -run '^(TestB105|TestRRCov_fillKeepsTheSlotOfAnAnswerOfTheBatch)'
+          go test -race -count=1 -timeout=5m -ldflags '-checklinkname=0' -tags "$tags" ./daemon/ -run '^TestB105'
+          git diff --exit-code
+      - name: Generate and verify transparent xv icon resources
+        run: |
+          python -m pip install Pillow==11.3.0
+          if ($LASTEXITCODE) { throw 'Pillow install failed' }
+          python scripts/generate-ios-icons.py ../apple/Branding/xv-windows-1024.png resources
+          if ($LASTEXITCODE) { throw 'Icon generation failed' }
+      - name: Install pinned JavaScript dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { throw 'pnpm install failed' }
+      - name: Local generator compiler and Windows platform tests
+        shell: pwsh
+        run: |
+          $env:APPLE_COMPILER_PATH = (Resolve-Path ../apple-compiler/ApplicationLibrary/LocalGenerator/LocalGeneratorBundle.swift).Path
+          node --test tests/local-generator.test.mjs
+          if ($LASTEXITCODE) { throw 'Local generator tests failed' }
+          pnpm run prepare:local-generator
+          if ($LASTEXITCODE) { throw 'Dashboard overlay failed' }
+      - name: Prepare persistent xv code-signing certificate
+        timeout-minutes: 3
+        env:
+          XV_SIGN_PFX_B64: ${{ secrets.XV_SIGN_PFX_B64 }}
+          XV_SIGN_PFX_PASSWORD: ${{ secrets.XV_SIGN_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'xv-signing.pfx'
+          $cer = Join-Path $env:RUNNER_TEMP 'xv-signing.cer'
+          if ([string]::IsNullOrWhiteSpace($env:XV_SIGN_PFX_B64) -or [string]::IsNullOrWhiteSpace($env:XV_SIGN_PFX_PASSWORD)) { throw 'Persistent xv signing is not configured. Run scripts/create-xv-signing.ps1 on an owner-controlled Windows machine, then rerun this workflow.' }
+          $password = $env:XV_SIGN_PFX_PASSWORD
+          Write-Output 'Decoding persistent xv PFX'
+          [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($env:XV_SIGN_PFX_B64))
+          Write-Output 'Loading PFX using the Windows cryptographic provider'
+          $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable -bor [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx,$password,$flags)
+          if (-not $cert.HasPrivateKey) { throw 'PFX contains no private signing key' }
+          if ($cert.Subject -ne $cert.Issuer) { throw 'Expected a self-signed code signing identity' }
+          if ($cert.Thumbprint -ne $env:XV_EXPECTED_THUMBPRINT) { throw "Unexpected signing thumbprint: $($cert.Thumbprint)" }
+          $eku = @($cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object {
+            $typed = [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($_, $_.Critical)
+            $typed.EnhancedKeyUsages | ForEach-Object { $_.Value }
+          })
+          if ($eku -notcontains '1.3.6.1.5.5.7.3.3') { throw 'Certificate has no code-signing EKU' }
+          if ($cert.NotAfter -le (Get-Date).AddDays(1) -or $cert.NotBefore -gt (Get-Date)) { throw 'Signing certificate is not currently valid' }
+          Write-Output "Loaded expected xv signing certificate: $($cert.Thumbprint)"
+          [IO.File]::WriteAllBytes($cer,$cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+          Write-Output 'Public certificate extracted; no machine or user trust-store mutation is required'
+          @{windows=@{certificateFile=$pfx;certificatePassword=$password}} | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 signing.local.json
+          "XV_SIGNING_MODE=persistent" >> $env:GITHUB_ENV
+          "XV_SIGNING_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+          Write-Output "Signing mode: persistent; public thumbprint: $($cert.Thumbprint)"
+      - name: Build x64 NSIS B106 Config Studio using immutable B105 core source
+        env:
+          # Self-signed xv certs cannot obtain a public RFC3161 timestamp.
+          ELECTRON_BUILDER_OFFLINE: 'true'
+        run: |
+          pnpm run package:win x64
+          if ($LASTEXITCODE) { throw 'Desktop package failed' }
+          pnpm run typecheck
+          if ($LASTEXITCODE) { throw 'Desktop typecheck failed' }
+      - name: Validate packed artifacts and record provenance
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $unpacked = Resolve-Path release/win-unpacked
+          $gui = Join-Path $unpacked 'sing-box.exe'
+          $daemon = Join-Path $unpacked 'resources/daemon/sing-box-daemon.exe'
+          $staged = Resolve-Path bin/windows/x64/sing-box-daemon.exe
+          $installer = @(Get-ChildItem release -File -Filter 'SFW-*-x64.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one x64 installer' }
+          $version = (& $daemon version | Out-String).Trim()
+          if ($LASTEXITCODE -or $version -notmatch '1\.14\.8-xv-b106-windows') { throw "Unexpected daemon version: $version" }
+          # afterPack checks byte equality before signing. Authenticode changes the file hash.
+          $canonicalHash = (Get-FileHash $staged -Algorithm SHA256).Hash
+          $signedHash = (Get-FileHash $daemon -Algorithm SHA256).Hash
+          # Establish the new unsigned core baseline by a second build from the exact clean source and production builder.
+          $reproduced = Join-Path $env:RUNNER_TEMP 'reproduced-daemon.exe'
+          Push-Location ../sing-box
+          try {
+            if ((git rev-parse HEAD) -ne $env:CORE_SHA) { throw 'Wrong reproduction source' }
+            git diff --exit-code
+            if ($LASTEXITCODE) { throw 'Modified core source' }
+            go run ./cmd/internal/build_boxdd -target=windows/amd64 "-output=$reproduced"
+            if ($LASTEXITCODE) { throw 'Reproduction build failed' }
+          } finally { Pop-Location }
+          if ((Get-FileHash $reproduced -Algorithm SHA256).Hash -ne $canonicalHash) { throw 'Independent core build differs from packaged unsigned baseline' }
+          if ($canonicalHash -eq $signedHash) { throw 'Daemon was not signed' }
+          $rootCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $env:RUNNER_TEMP 'xv-signing.cer'))
+          if ($rootCert.Thumbprint -ne $env:XV_SIGNING_THUMBPRINT) { throw 'Extracted public certificate thumbprint mismatch' }
+          $native = Join-Path $unpacked 'resources/native/windows_share.node'
+          foreach ($file in @($gui,$daemon,$native,$installer[0].FullName)) {
+            $signature = Get-AuthenticodeSignature $file
+            if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $env:XV_SIGNING_THUMBPRINT) {
+              throw "Missing or mismatched Authenticode signer: $file ($($signature.Status))"
+            }
+            if ($signature.Status -notin @('Valid','NotTrusted','UnknownError')) {
+              throw "Authenticode cryptographic validation failed: $file ($($signature.Status): $($signature.StatusMessage))"
+            }
+            if ($signature.Status -ne 'Valid') {
+              if ($signature.StatusMessage -notmatch '(?i)trust|root') { throw "Unexpected Authenticode verification error: $file ($($signature.StatusMessage))" }
+              $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+              $chain.ChainPolicy.TrustMode = [System.Security.Cryptography.X509Certificates.X509ChainTrustMode]::CustomRootTrust
+              $chain.ChainPolicy.CustomTrustStore.Add($rootCert) | Out-Null
+              $chain.ChainPolicy.ApplicationPolicy.Add([System.Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.3')) | Out-Null
+              $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+              if (-not $chain.Build($signature.SignerCertificate)) {
+                $reasons = ($chain.ChainStatus | ForEach-Object { $_.StatusInformation.Trim() }) -join '; '
+                throw "Custom-root code-signing chain validation failed: $file ($reasons)"
+              }
+            }
+          }
+          $env:XV_CANONICAL_CORE_SHA256 = $canonicalHash
+          go version -m $daemon
+          foreach ($name in @('tray.ico','trayStopped.ico','icons/512x512.png','icons/1024x1024.png')) {
+            if ((Get-FileHash "resources/$name").Hash -ne (Get-FileHash (Join-Path $unpacked "resources/$name")).Hash) { throw "Packed icon mismatch: $name" }
+          }
+          node -e 'require("./scripts/afterSign.cjs").afterSign({appOutDir:process.argv[1],electronPlatformName:"win32",packager:{appInfo:{productFilename:"sing-box"}}}).catch(e=>{console.error(e);process.exit(1)})' "$unpacked"
+          if ($LASTEXITCODE) { throw 'ASAR/fuse verification failed' }
+          New-Item -ItemType Directory -Force review | Out-Null
+          Copy-Item $installer[0].FullName review/
+          Copy-Item $daemon review/
+          Copy-Item $gui review/
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'xv-signing.cer') review/
+          Copy-Item resources/icon.ico,resources/tray.ico,resources/trayStopped.ico,resources/icons/512x512.png,resources/icons/1024x1024.png review/
+          $records = @(Get-ChildItem review -File | ForEach-Object {
+            [ordered]@{name=$_.Name;bytes=$_.Length;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash;authenticode=if($_.Extension -eq '.exe'){(Get-AuthenticodeSignature $_.FullName).Status.ToString()}else{$null}}
+          })
+          $manifest = [ordered]@{desktop_sha=(git rev-parse HEAD);core_sha=$env:CORE_SHA;core_tag=$env:CORE_TAG;apple_sha=$env:APPLE_SHA;icon_blob='47cc61d6e1c7864df21d40f2b070781fa4003b8f';icon_source='Branding/xv-windows-1024.png';dashboard_sha=(git -C dashboard rev-parse HEAD);local_generator_apple_sha='64a5d46ca8856278128ccdf4c3e028c581542c21';local_generator_version='2.0.0+cs2-b101';gui_version='1.14.8-xv-b106';version=$version;node=(node --version);pnpm=(pnpm --version);go=(go version);rust=(rustc --version);unsigned=$false;signing_mode=$env:XV_SIGNING_MODE;signer_thumbprint=$env:XV_SIGNING_THUMBPRINT;canonical_daemon_sha256=$env:XV_CANONICAL_CORE_SHA256;signed_daemon_sha256=$signedHash;runtime_authenticode='verified B105 connections source, including B102 security and B100/B101 rotation; same xv identity verified; local generator runtime acceptance pending';files=$records}
+          $manifest | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 review/build-manifest.json
+          Get-ChildItem review -File | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() )  $($_.Name)" } | Set-Content -Encoding ascii review/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xv-gui-b106-windows-x64-SIGNED-local-generator-review-only
+          path: desktop/review/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove private signing material
+        if: always()
+        run: |
+          Remove-Item signing.local.json -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $env:RUNNER_TEMP 'xv-signing.pfx') -Force -ErrorAction SilentlyContinue
+          if ($env:XV_SIGNING_THUMBPRINT) {
+            foreach ($store in @('My','Root','TrustedPublisher')) {
+              Remove-Item "Cert:\CurrentUser\$store\$env:XV_SIGNING_THUMBPRINT" -Force -ErrorAction SilentlyContinue
+            }
+          }
