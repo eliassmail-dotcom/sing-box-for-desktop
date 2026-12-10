@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: false
 env:
   DESKTOP_SHA: ec4d9a39612bc7b07a6b443be8f3e769e8feb0f8
-  CORE_PREFLIGHT_RUN: '48045094986'
-  CORE_PREFLIGHT_SHA: d424fe2033c896d72418e08cb06a6cb78fcd986f
+  CORE_PREFLIGHT_RUN: '48488309827'
+  CORE_PREFLIGHT_SHA: a29f0d8ea652af1d70ccc7d08801e81ca7f92c5c
   CORE_TAG: v1.14.8-xv-b104-windows
   APPLE_SHA: ccf8b5b2d246c8564390e03aa5fa721e03bbc683
   XV_UNSIGNED_WINDOWS: '0'
@@ -32,11 +32,11 @@ jobs:
         id: pin
         run: |
           set -euo pipefail
-          # B102 security preflight 48045094986 (integrate + materialize) was independently
+          # B104 dependency/source preflight 48488309827 was independently
           # verified SUCCESS; this B104 parity build must use that exact immutable commit.
           # Do not rely on the unauthenticated Actions REST quota for repeated UI builds.
-          expected=ff74dad41a8541c2181c69966647ff5b2239ade2
-          sha="$(git ls-remote --exit-code https://github.com/eliassmail-dotcom/sing-box.git "refs/heads/prepared/yc-b104-srs-memory" | awk '{print $1}')"
+          expected=3f7e6d563fa7e7b45e63a7aff29ba51a9657a9ae
+          sha="$(git ls-remote --exit-code https://github.com/eliassmail-dotcom/sing-box.git "refs/heads/prepared/yc-b104-verified-run-48488309827" | awk '{print $1}')"
           test "$sha" = "$expected"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
   candidate:
