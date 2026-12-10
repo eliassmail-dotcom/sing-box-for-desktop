@@ -116,3 +116,29 @@ test("B101 compound fallback aliases are named by explicit provider pair",()=>{
   assert.ok(!graph.outbounds.some(n=>/^fb[_ -]*\d/i.test(n.tag)));
   assert.equal(graph.route.auto_detect_interface,true);
 });
+
+test("B106 ordinary transaction preserves exact source and restores live graph on failure", async()=>{
+  const {replaceAcceptedProfile}=await import("../src/main/profileOperationQueue.mjs");
+  const old='{"outbounds":[{"tag":"a","detour":"b","unknown":{"n":null,"off":false,"zero":0}}],"route":{"rules":[{"a":1},{"a":2}]}}';
+  const next=old.replace('"tag":"a"','"tag":"c"');
+  let file=old, live=old, commits=0;
+  const ops={read:async()=>file,expected:old,live:true,validate:async()=>{},write:async v=>{file=v},remove:async()=>{file=null},apply:async v=>{live=v;if(v===next)throw Error("failed start")},commit:()=>{commits++}};
+  await assert.rejects(replaceAcceptedProfile(next,ops),/PROFILE_APPLY_FAILED_PREVIOUS_RESTORED/);
+  assert.equal(file,old); assert.equal(live,old); assert.equal(commits,0);
+  await assert.rejects(replaceAcceptedProfile(next,{...ops,expected:"stale"}),/PROFILE_REVISION_CHANGED/);
+  await assert.rejects(replaceAcceptedProfile(next,{...ops,validate:async()=>{throw Error("invalid graph")}}),/invalid graph/);
+  assert.equal(file,old);assert.equal(commits,0);
+  await replaceAcceptedProfile(old,ops); assert.equal(file,old);assert.equal(commits,1);
+  await assert.rejects(replaceAcceptedProfile(next,{...ops,apply:async v=>{live=v},commit:()=>{throw Error("database failure")}}),/PROFILE_APPLY_FAILED_PREVIOUS_RESTORED/);
+  assert.equal(file,old);assert.equal(live,old);
+});
+test("B106 batch refresh is sequential, deduplicated and failure isolated", async()=>{
+  const {refreshProfilesSequentially}=await import("../src/main/profileOperationQueue.mjs");
+  let active=0, maximum=0, visited=[];
+  const results=await refreshProfilesSequentially(["a","b","a","c"],async id=>{
+    active++;maximum=Math.max(active,maximum);visited.push(id);
+    await Promise.resolve();active--;if(id==="b")throw Error("failed");
+  });
+  assert.equal(maximum,1);assert.deepEqual(visited,["a","b","c"]);
+  assert.deepEqual(results,[{id:"a",ok:true},{id:"b",ok:false},{id:"c",ok:true}]);
+});

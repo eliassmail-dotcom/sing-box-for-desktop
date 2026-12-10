@@ -24,7 +24,7 @@ import { serviceStartOptions } from "./settings";
 import { userAgent } from "./userAgent";
 import { applicationService } from "./worker";
 import { daemonState } from "./state";
-import { createOperationQueue } from "./profileOperationQueue.mjs";
+import { createOperationQueue, replaceAcceptedProfile, refreshProfilesSequentially } from "./profileOperationQueue.mjs";
 import { generateLocalProfile, type GeneratedProfile } from "./localGeneratorCompiler.mjs";
 import { generatorRecord, generatorRecordMeta, readGeneratorRecipe, saveGeneratorRecord, removeGeneratorRecord, makeGeneratorPreview, getGeneratorTicket, consumeGeneratorTicket } from "./localGeneratorStore";
 
@@ -355,10 +355,6 @@ async function startServiceWithContent(content: string): Promise<void> {
   });
 }
 
-async function reloadIfSelectedAndRunning(id: string): Promise<void> {
-  return runServiceOperation(() => reloadIfSelectedAndRunningNow(id));
-}
-
 async function reloadIfSelectedAndRunningNow(id: string): Promise<void> {
   if (selectedProfileId() !== id) {
     return;
@@ -430,6 +426,30 @@ async function replaceGeneratedProfile(id: string, generated: GeneratedProfile, 
   });
 }
 
+// All ordinary profile changes use the same fail-closed persistence path.
+function replaceOrdinaryProfile(id: string, next: string, commit: () => void, expected?: string): Promise<void> {
+  return runServiceOperation(async () => {
+    findProfile(id);
+    const live = selectedProfileId() === id && daemonState.status === ServiceStatus_Type.STARTED;
+    await replaceAcceptedProfile(next, {
+      expected,
+      live,
+      read: async () => {
+        try { return await readFile(contentPath(id), "utf-8"); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+          throw error;
+        }
+      },
+      validate: checkConfig,
+      write: content => atomicWriteFile(contentPath(id), content),
+      remove: () => unlink(contentPath(id)),
+      apply: startServiceWithContent,
+      commit,
+    });
+  });
+}
+
 function updateRemoteProfile(id: string): Promise<void> {
   return runProfileOperation(id, async () => {
     const profile = findProfile(id);
@@ -446,23 +466,9 @@ function updateRemoteProfile(id: string): Promise<void> {
       throw new Error("not a remote profile");
     }
     const remoteContent = await fetchRemoteContent(profile.remoteUrl);
-    await checkConfig(remoteContent);
-    try {
-      const oldContent = await readFile(contentPath(profile.id), "utf-8");
-      if (oldContent !== remoteContent) {
-        await atomicWriteFile(contentPath(profile.id), remoteContent);
-        await reloadIfSelectedAndRunning(profile.id);
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error;
-      }
-      await atomicWriteFile(contentPath(profile.id), remoteContent);
-      await reloadIfSelectedAndRunning(profile.id);
-    }
-    settingsDatabase()
-      .prepare("UPDATE profiles SET last_updated = ? WHERE id = ?")
-      .run(Date.now(), profile.id);
+    await replaceOrdinaryProfile(profile.id, remoteContent, () => {
+      settingsDatabase().prepare("UPDATE profiles SET last_updated = ? WHERE id = ?").run(Date.now(), profile.id);
+    });
     notifyChanged();
   });
 }
@@ -508,17 +514,11 @@ async function runDueProfileUpdates(): Promise<void> {
     }
     return nextUpdateTime(profile) <= now;
   });
-  await Promise.all(
-    dueProfiles.map(async (profile) => {
-      lastUpdateAttempts.set(profile.id, now);
-      try {
-        await updateRemoteProfile(profile.id);
-      } catch (error) {
-        if (profile.generatorOwned) console.error("local generator scheduled refresh failed");
-        else console.error(`update profile ${profile.name}:`, error);
-      }
-    }),
-  );
+  const results = await refreshProfilesSequentially(dueProfiles.map(p => p.id), async id => {
+    lastUpdateAttempts.set(id, now);
+    await updateRemoteProfile(id);
+  });
+  for (const result of results) if (!result.ok) console.error("scheduled profile refresh failed");
 }
 
 function reconfigureAutoUpdate(): void {
@@ -585,11 +585,9 @@ const handlers: Record<
         patch.remoteUrl !== profile.remoteUrl
       ) {
         remoteContent = await fetchRemoteContent(patch.remoteUrl);
-        await checkConfig(remoteContent);
-        await atomicWriteFile(contentPath(id), remoteContent);
       }
       const store = settingsDatabase();
-      store.transaction(() => {
+      const commit = store.transaction(() => {
         if (patch.name !== undefined) {
           store
             .prepare("UPDATE profiles SET name = ? WHERE id = ?")
@@ -626,12 +624,14 @@ const handlers: Record<
               id,
             );
         }
-      })();
+      });
+      if (remoteContent !== null) {
+        await replaceOrdinaryProfile(id, remoteContent, () => { commit(); });
+      } else {
+        commit();
+      }
       notifyChanged();
       reconfigureAutoUpdate();
-      if (remoteContent !== null) {
-        await reloadIfSelectedAndRunning(id);
-      }
     });
   },
 
@@ -692,10 +692,10 @@ const handlers: Record<
     return await readFile(contentPath(id), "utf-8");
   },
 
-  async writeContent(id: string, content: string): Promise<void> {
+  async writeContent(id: string, content: string, expected?: string): Promise<void> {
     await runProfileOperation(id, async () => {
       if (findProfile(id).generatorOwned) throw new Error("EDIT_GENERATED_PROFILE_VIA_GENERATOR");
-      await atomicWriteFile(contentPath(id), content);
+      await replaceOrdinaryProfile(id, content, () => {}, expected);
       notifyChanged();
     });
   },
@@ -781,6 +781,10 @@ const handlers: Record<
 
   async updateRemote(id: string): Promise<void> {
     await updateRemoteProfile(id);
+  },
+
+  async updateAllRemote(): Promise<{id:string;ok:boolean}[]> {
+    return await refreshProfilesSequentially(listProfiles().filter(canUpdateProfile).map(p=>p.id), updateRemoteProfile);
   },
 
   async startService(): Promise<void> {

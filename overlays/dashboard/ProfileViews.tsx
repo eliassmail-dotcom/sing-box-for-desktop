@@ -267,6 +267,8 @@ function ProfilePickerDialog(props: { host: DesktopHost; onClose: () => void }) 
   const [qrProfile, setQRProfile] = useState<DesktopProfile | null>(null);
   const [qrsProfile, setQRSProfile] = useState<DesktopProfile | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [updatingAll, setUpdatingAll] = useState(false);
+  const [batchSummary, setBatchSummary] = useState("");
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -278,11 +280,23 @@ function ProfilePickerDialog(props: { host: DesktopHost; onClose: () => void }) 
   };
 
   const updateRemote = (profile: DesktopProfile) => {
+    if (updatingAll || updatingId !== null) return;
     setUpdatingId(profile.id);
     host.profiles
       .updateRemote(profile.id)
       .catch(showError)
       .finally(() => setUpdatingId(null));
+  };
+
+  const refreshAll = async () => {
+    if (!host.profiles.updateAllRemote || updatingAll || updatingId !== null) return;
+    setUpdatingAll(true); setBatchSummary("");
+    try {
+      const results = await host.profiles.updateAllRemote();
+      const ok = results.filter(r => r.ok).length;
+      setBatchSummary("Обновлено: " + ok + " из " + results.length + ". Ошибок: " + (results.length-ok));
+    } catch (error) { showError(error); }
+    finally { setUpdatingAll(false); }
   };
 
   const moveDrag = (event: React.PointerEvent<HTMLElement>) => {
@@ -324,11 +338,20 @@ function ProfilePickerDialog(props: { host: DesktopHost; onClose: () => void }) 
             title={editing ? t("Done") : t("Edit")}
             active={editing}
             onClick={() => setEditing(!editing)}
+            disabled={updatingAll || updatingId !== null}
           >
             <Icon name={editing ? "check" : "edit"} size={16} />
           </IconButton>
         )}
       </h3>
+      {!editing && host.profiles.updateAllRemote && profiles.some(p => p.type === "remote" || p.generatorRefreshable) && (
+        <div className="row-actions" style={{padding:"0 8px 8px",flexWrap:"wrap"}}>
+          <Button disabled={updatingAll || updatingId !== null} onClick={() => void refreshAll()}>
+            {updatingAll ? "Обновление подписок…" : "Обновить все подписки"}
+          </Button>
+          {batchSummary && <span role="status">{batchSummary}</span>}
+        </div>
+      )}
       <div className={styles.profileList} ref={listRef}>
         {profiles.map((profile, index) => (
           <div
@@ -357,7 +380,7 @@ function ProfilePickerDialog(props: { host: DesktopHost; onClose: () => void }) 
             <button
               type="button"
               className={styles.profileRowMain}
-              disabled={editing}
+              disabled={editing || updatingAll}
               onClick={() => select(profile.id)}
             >
               <span className={styles.profileRowName}>{profile.name}</span>
@@ -372,7 +395,7 @@ function ProfilePickerDialog(props: { host: DesktopHost; onClose: () => void }) 
                 >
                   <Icon name="delete" size={16} />
                 </IconButton>
-              ) : updatingId === profile.id ? (
+              ) : updatingId === profile.id || (updatingAll && (profile.type === "remote" || profile.generatorRefreshable)) ? (
                 <span className={cx("icon-button", styles.spin)}>
                   <Icon name="sync" size={16} />
                 </span>
@@ -728,7 +751,7 @@ export function ProfileContentWindow(props: {
     }
     setBusy(true);
     try {
-      await host.profiles.writeContent(props.profileId, nextSavedContent);
+      await host.profiles.writeContent(props.profileId, nextSavedContent, savedContentRef.current ?? undefined);
       savedContentRef.current = nextSavedContent;
       const savedAllChanges = contentRef.current === nextSavedContent;
       host.profileEditor.setDirty(!savedAllChanges);

@@ -193,8 +193,9 @@ export interface ProfilesBridge {
   reorder(ids: string[]): Promise<void>;
   select(id: string): Promise<void>;
   readContent(id: string): Promise<string>;
-  writeContent(id: string, content: string): Promise<void>;
+  writeContent(id: string, content: string, expected?: string): Promise<void>;
   updateRemote(id: string): Promise<void>;
+    updateAllRemote(): Promise<{id:string;ok:boolean}[]>;
   readGeneratorRecipe(id: string): Promise<GeneratorRecipe | null>;
   previewGenerator(recipe: GeneratorRecipe, id?: string, fresh?: boolean, draftId?:string, mode?:"generate"|"inspect", migrate?:boolean): Promise<GeneratorPreview>;
   applyGenerator(request: GeneratorApply): Promise<ProfileMetadata>;

@@ -18,6 +18,8 @@ export function GroupsView() {
   const api = useApi();
   const { t } = useI18n();
   const groups = useStream(api.groups);
+  const [alphabetical, setAlphabetical] = useState(false);
+  const displayedGroups = alphabetical ? [...groups.data.groups].sort((a,b) => a.tag.localeCompare(b.tag, undefined, {numeric:true})) : groups.data.groups;
 
   return (
     <div className="page">
@@ -29,7 +31,10 @@ export function GroupsView() {
         emptyIcon="folder"
         emptyMessage={t("Empty groups")}
       />
-      {groups.data.groups.map((group) => (
+      {groups.data.groups.length > 1 && <div className="row-actions">
+        <button type="button" aria-pressed={alphabetical} onClick={()=>setAlphabetical(v=>!v)}>{alphabetical ? "По алфавиту" : "Порядок конфигурации"}</button>
+      </div>}
+      {displayedGroups.map((group) => (
         <GroupCard key={group.tag} group={group} />
       ))}
     </div>
@@ -42,6 +47,8 @@ function GroupCard(props: { group: Group }) {
   const group = props.group;
   const [testing, setTesting] = useState(false);
   const [visibleCount, setVisibleCount] = useState(100);
+  const [order, setOrder] = useState<'source'|'name'|'delay'>('source');
+  const items = order === 'source' ? group.items : [...group.items].sort((a,b) => order === 'name' ? a.tag.localeCompare(b.tag, undefined, {numeric:true}) : (a.urlTestDelay || Infinity) - (b.urlTestDelay || Infinity) || a.tag.localeCompare(b.tag));
   const [expanded, setExpandOverride] = usePendingValue(group.isExpand);
   const [selected, setPendingSelection] = usePendingValue(group.selected);
 
@@ -103,9 +110,16 @@ function GroupCard(props: { group: Group }) {
             {group.lastSwitchReason && " · " + (({ "urgent-probe": "Срочное переключение", "health-check": "По результатам проверки", "dial-failover": "Резервное соединение", "manual-cycle": "Ручное переключение", "selection": "Смена узла"} as Record<string, string>)[group.lastSwitchReason] ?? group.lastSwitchReason)}
           </div>
         )}
+        {expanded && group.items.length > 1 && <div className="row-actions" style={{marginBottom:8}}>
+          <select aria-label="Сортировка узлов" value={order} onChange={e=>{setOrder(e.target.value as typeof order);setVisibleCount(100);}}>
+            <option value="source">Порядок конфигурации</option>
+            <option value="name">По имени</option>
+            <option value="delay">По задержке</option>
+          </select>
+        </div>}
         {expanded ? (
           <div className={styles.groupItems}>
-            {group.items.slice(0, visibleCount).map((item) => (
+            {items.slice(0, visibleCount).map((item) => (
               <GroupItemCard
                 key={item.tag}
                 item={item}

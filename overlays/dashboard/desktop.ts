@@ -343,8 +343,9 @@ export interface DesktopHost {
     reorder(ids: string[]): Promise<void>;
     select(id: string): Promise<void>;
     readContent(id: string): Promise<string>;
-    writeContent(id: string, content: string): Promise<void>;
+    writeContent(id: string, content: string, expected?: string): Promise<void>;
     updateRemote(id: string): Promise<void>;
+    updateAllRemote?(): Promise<{id:string;ok:boolean}[]>;
     readGeneratorRecipe?(id: string): Promise<DesktopGeneratorRecipe | null>;
     previewGenerator?(recipe: DesktopGeneratorRecipe, id?: string, fresh?: boolean, draftId?:string, mode?:"generate"|"inspect", migrate?:boolean): Promise<DesktopGeneratorPreview>;
     applyGenerator?(request: DesktopGeneratorApply): Promise<DesktopProfile>;
