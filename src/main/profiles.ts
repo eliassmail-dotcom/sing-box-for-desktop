@@ -24,7 +24,7 @@ import { serviceStartOptions } from "./settings";
 import { userAgent } from "./userAgent";
 import { applicationService } from "./worker";
 import { daemonState } from "./state";
-import { createOperationQueue, replaceAcceptedProfile, refreshProfilesSequentially } from "./profileOperationQueue.mjs";
+import { createOperationQueue, replaceAcceptedProfile, refreshProfilesBatched } from "./profileOperationQueue.mjs";
 import { generateLocalProfile, type GeneratedProfile } from "./localGeneratorCompiler.mjs";
 import { generatorRecord, generatorRecordMeta, readGeneratorRecipe, saveGeneratorRecord, removeGeneratorRecord, makeGeneratorPreview, getGeneratorTicket, consumeGeneratorTicket } from "./localGeneratorStore";
 
@@ -450,10 +450,11 @@ function replaceOrdinaryProfile(id: string, next: string, commit: () => void, ex
   });
 }
 
-function updateRemoteProfile(id: string): Promise<void> {
+function updateRemoteProfile(id: string, remoteOnly = false): Promise<void> {
   return runProfileOperation(id, async () => {
     const profile = findProfile(id);
     if (profile.generatorOwned) {
+      if (remoteOnly) throw new Error("PROFILE_REFRESH_KIND_CHANGED");
       const recipe = readGeneratorRecipe(id);
       if (!recipe || recipe.sourceKind !== "url") throw new Error("NO_REFRESHABLE_SOURCE");
       // Explicit update must fetch a fresh upstream snapshot, never treat a stale
@@ -514,10 +515,11 @@ async function runDueProfileUpdates(): Promise<void> {
     }
     return nextUpdateTime(profile) <= now;
   });
-  const results = await refreshProfilesSequentially(dueProfiles.map(p => p.id), async id => {
+  const parallelIDs = new Set(dueProfiles.filter(p => p.type === "remote" && !p.generatorOwned).map(p => p.id));
+  const results = await refreshProfilesBatched(dueProfiles.map(p => p.id), async (id, parallel) => {
     lastUpdateAttempts.set(id, now);
-    await updateRemoteProfile(id);
-  });
+    await updateRemoteProfile(id, parallel);
+  }, id => parallelIDs.has(id));
   for (const result of results) if (!result.ok) console.error("scheduled profile refresh failed");
 }
 
@@ -784,7 +786,9 @@ const handlers: Record<
   },
 
   async updateAllRemote(): Promise<{id:string;ok:boolean}[]> {
-    return await refreshProfilesSequentially(listProfiles().filter(canUpdateProfile).map(p=>p.id), updateRemoteProfile);
+    const targets = listProfiles().filter(canUpdateProfile);
+    const parallelIDs = new Set(targets.filter(p => p.type === "remote" && !p.generatorOwned).map(p => p.id));
+    return await refreshProfilesBatched(targets.map(p => p.id), updateRemoteProfile, id => parallelIDs.has(id));
   },
 
   async startService(): Promise<void> {
