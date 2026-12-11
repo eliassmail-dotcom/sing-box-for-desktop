@@ -10,3 +10,4 @@ export function replaceAcceptedProfile(next: string, ops: {
   commit: () => void | Promise<void>;
 }): Promise<void>;
 export function refreshProfilesSequentially(ids: string[], refresh: (id: string) => Promise<void>): Promise<{id:string;ok:boolean}[]>;
+export function refreshProfilesBatched(ids: string[], refresh: (id: string, parallel: boolean) => Promise<void>, parallelEligible: (id: string) => boolean): Promise<{id:string;ok:boolean}[]>;
