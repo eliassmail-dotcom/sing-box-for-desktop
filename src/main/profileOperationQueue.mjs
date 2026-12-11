@@ -56,3 +56,26 @@ export async function refreshProfilesSequentially(ids, refresh) {
   }
   return results;
 }
+
+// Remote profile fetches can overlap. Generated profiles remain exclusive,
+// while all commits/live applies are still protected by the service queue.
+export async function refreshProfilesBatched(ids, refresh, parallelEligible) {
+  const pending = [...new Set(ids)];
+  const results = [];
+  const attempt = async (id, parallel) => {
+    try { await refresh(id, parallel); return {id, ok:true}; }
+    catch { return {id, ok:false}; }
+  };
+  for (let i = 0; i < pending.length;) {
+    if (!parallelEligible(pending[i])) {
+      results.push(await attempt(pending[i++], false));
+      continue;
+    }
+    const batch = [];
+    while (i < pending.length && batch.length < 3 && parallelEligible(pending[i])) {
+      batch.push(pending[i++]);
+    }
+    results.push(...await Promise.all(batch.map(id => attempt(id, true))));
+  }
+  return results;
+}
