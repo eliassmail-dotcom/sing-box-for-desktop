@@ -142,3 +142,20 @@ test("B106 batch refresh is sequential, deduplicated and failure isolated", asyn
   assert.equal(maximum,1);assert.deepEqual(visited,["a","b","c"]);
   assert.deepEqual(results,[{id:"a",ok:true},{id:"b",ok:false},{id:"c",ok:true}]);
 });
+
+test("B107 bounded refresh keeps generated work exclusive and failure isolated", async()=>{
+  const {refreshProfilesBatched}=await import("../src/main/profileOperationQueue.mjs");
+  let active=0, maximum=0;
+  const visited=[];
+  const results=await refreshProfilesBatched(["a","b","a","c","d","local","e"],async (id,parallel)=>{
+    if(id==="local") { assert.equal(active,0); assert.equal(parallel,false); }
+    else assert.equal(parallel,true);
+    active++; maximum=Math.max(active,maximum); visited.push(id);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+    if(id==="b") throw Error("failed");
+  },id=>id!=="local");
+  assert.equal(maximum,3);
+  assert.deepEqual(visited,["a","b","c","d","local","e"]);
+  assert.deepEqual(results,[{id:"a",ok:true},{id:"b",ok:false},{id:"c",ok:true},{id:"d",ok:true},{id:"local",ok:true},{id:"e",ok:true}]);
+});
