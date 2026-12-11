@@ -47,8 +47,11 @@ function GroupCard(props: { group: Group }) {
   const group = props.group;
   const [testing, setTesting] = useState(false);
   const [visibleCount, setVisibleCount] = useState(100);
+  const [nodeFilter, setNodeFilter] = useState('');
   const [order, setOrder] = useState<'source'|'name'|'delay'>('source');
-  const items = order === 'source' ? group.items : [...group.items].sort((a,b) => order === 'name' ? a.tag.localeCompare(b.tag, undefined, {numeric:true}) : (a.urlTestDelay || Infinity) - (b.urlTestDelay || Infinity) || a.tag.localeCompare(b.tag));
+  const query = nodeFilter.trim().toLocaleLowerCase();
+  const matchingItems = query ? group.items.filter(item => item.tag.toLocaleLowerCase().includes(query)) : group.items;
+  const items = order === 'source' ? matchingItems : [...matchingItems].sort((a,b) => order === 'name' ? a.tag.localeCompare(b.tag, undefined, {numeric:true}) : (a.urlTestDelay || Infinity) - (b.urlTestDelay || Infinity) || a.tag.localeCompare(b.tag));
   const [expanded, setExpandOverride] = usePendingValue(group.isExpand);
   const [selected, setPendingSelection] = usePendingValue(group.selected);
 
@@ -107,10 +110,12 @@ function GroupCard(props: { group: Group }) {
         {expanded && group.type === "urltest" && (
           <div style={{ color: "var(--text-faint)", fontSize: 12, marginBottom: 8 }}>
             {group.checkUrgent ? "Срочная проверка" : group.checkRunning ? "Проверка узлов" : group.lastCheckTime > 0n ? "Проверено: " + new Date(Number(group.lastCheckTime) * 1000).toLocaleTimeString() : ""}
+            {group.intervalSeconds > 0n && " · Интервал: " + group.intervalSeconds.toString() + " с"}
             {group.lastSwitchReason && " · " + (({ "urgent-probe": "Срочное переключение", "health-check": "По результатам проверки", "dial-failover": "Резервное соединение", "manual-cycle": "Ручное переключение", "selection": "Смена узла"} as Record<string, string>)[group.lastSwitchReason] ?? group.lastSwitchReason)}
           </div>
         )}
         {expanded && group.items.length > 1 && <div className="row-actions" style={{marginBottom:8}}>
+          <input type="search" aria-label="Фильтр узлов" placeholder="Фильтр узлов" value={nodeFilter} onChange={e=>{setNodeFilter(e.target.value);setVisibleCount(100);}} />
           <select aria-label="Сортировка узлов" value={order} onChange={e=>{setOrder(e.target.value as typeof order);setVisibleCount(100);}}>
             <option value="source">Порядок конфигурации</option>
             <option value="name">По имени</option>
@@ -127,8 +132,9 @@ function GroupCard(props: { group: Group }) {
                 onSelect={() => selectItem(item)}
               />
             ))}
-            {visibleCount < group.items.length && (
-              <button type="button" onClick={() => setVisibleCount(n => n + 100)}>Показать ещё ({group.items.length - visibleCount})</button>
+            {items.length === 0 && query && <span>Нет совпадений</span>}
+            {visibleCount < items.length && (
+              <button type="button" onClick={() => setVisibleCount(n => n + 100)}>Показать ещё ({items.length - visibleCount})</button>
             )}
           </div>
         ) : (
