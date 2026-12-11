@@ -29,6 +29,21 @@
       "path": "src/views/TailscaleView.tsx",
       "baseBlob": "03d02861d9fc42d970a72e7c829a2f94550992df",
       "overlay": "TailscaleView.tsx"
+    },
+    {
+      "path": "src/views/ToolsView.tsx",
+      "baseBlob": "abc6155f1761702ba276c49dedaea0802072c38e",
+      "overlay": "ToolsView.tsx"
+    },
+    {
+      "path": "src/app/hooks.ts",
+      "baseBlob": "f93c1d2db86f876d2ab3209cd28aaf9cc0506fea",
+      "overlay": "hooks.ts"
+    },
+    {
+      "path": "src/views/ConnectionsView.tsx",
+      "baseBlob": "40f8805706b6d9fdee7b92648f14971b02d3bd39",
+      "overlay": "ConnectionsView.tsx"
     }
   ]
 }
