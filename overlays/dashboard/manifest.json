@@ -44,6 +44,14 @@
       "path": "src/views/ConnectionsView.tsx",
       "baseBlob": "40f8805706b6d9fdee7b92648f14971b02d3bd39",
       "overlay": "ConnectionsView.tsx"
+    },
+    {
+      "path": "src/lib/effectiveGraph.mjs",
+      "overlay": "effectiveGraph.mjs"
+    },
+    {
+      "path": "src/lib/effectiveGraph.d.mts",
+      "overlay": "effectiveGraph.d.mts"
     }
   ]
 }
