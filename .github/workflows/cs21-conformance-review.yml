@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: eliassmail-dotcom/sing-box-for-apple
-          ref: 49520883d886b97650bee5bfc2080648246b7cd3
+          ref: 668387ca37a84c42f8018f1423d6316a49d70120
           path: apple-reference
           persist-credentials: false
       - uses: actions/setup-node@v5

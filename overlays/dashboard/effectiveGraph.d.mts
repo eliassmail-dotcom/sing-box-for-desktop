@@ -7,3 +7,10 @@ export function routeSetTags(rule:Record<string,GraphValue>):string[];
 export function isSimpleSetRule(rule:Record<string,GraphValue>):boolean;
 export function isProtectedRouteRule(rule:Record<string,GraphValue>,endpoints:string[]):boolean;
 export function retargetRule(rules:GraphValue[],index:number,ruleSet:string|undefined,target:string,available:string[],endpoints:string[]):GraphValue[];
+
+export const editableMatchFields:string[];
+export function systemBoundary(rules:GraphValue[]):number;
+export function ordinaryScope(scope:Record<string,GraphValue>,depth?:number):boolean;
+export function protectedAt(rules:GraphValue[],index:number,endpoints:string[]):boolean;
+export function validateOrdinaryRule(rule:Record<string,GraphValue>,available:string[],endpoints:string[]):Record<string,GraphValue>;
+export function moveRule(rules:GraphValue[],index:number,direction:number,endpoints:string[]):GraphValue[];

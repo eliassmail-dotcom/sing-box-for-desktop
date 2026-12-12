@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
 import { Button, Dialog, Field, Toggle } from "../components/ui";
-import { graphEqual, makeGraphEdits, routeSetTags, isSimpleSetRule, isProtectedRouteRule, retargetRule, type GraphValue } from "../lib/effectiveGraph.mjs";
+import { graphEqual, makeGraphEdits, routeSetTags, isSimpleSetRule, retargetRule, editableMatchFields, systemBoundary, protectedAt, validateOrdinaryRule, moveRule, type GraphValue } from "../lib/effectiveGraph.mjs";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
@@ -186,34 +186,111 @@ const actualSections:[string[],string][]=[
   [["outbounds"],"Выходы, группы, стратегии и цепочки"],[["endpoints"],"Endpoints"],[["inbounds"],"Входы и TUN"],[["http_clients"],"HTTP-клиенты"],[["route"],"Все параметры маршрутизации"],[["dns"],"Все параметры DNS"],[["experimental"],"API и кэш"],[["lx"],"Параметры LX"]
 ];
 
+
+type MatchDraft={id:string;raw:Record<string,GraphValue>;logical:boolean;mode:string;inverted:boolean;fields:Record<string,string>;children:MatchDraft[]};
+function makeMatchDraft(raw:Record<string,GraphValue>):MatchDraft{
+  const fields:Record<string,string>={};
+  for(const key of editableMatchFields){const value=raw[key];if(value!==undefined)fields[key]=(Array.isArray(value)?value:[value]).map(String).join("\n");}
+  return {id:makeId(),raw,logical:raw.type==="logical",mode:str(raw.mode,"and"),inverted:raw.invert===true,fields,children:Array.isArray(raw.rules)?raw.rules.filter(graphObject).map(makeMatchDraft):[]};
+}
+function compileMatchDraft(node:MatchDraft):Record<string,GraphValue>{
+  const next={...node.raw};
+  if(node.inverted!==(next.invert===true))next.invert=node.inverted;
+  if(node.logical){
+    if(!node.children.length)throw Error("Добавьте условие в логическую группу");
+    next.type="logical";next.mode=node.mode;next.rules=node.children.map(compileMatchDraft);return next;
+  }
+  for(const key of editableMatchFields){
+    if(!Object.hasOwn(node.fields,key)){delete next[key];continue;}
+    const current=node.raw[key],text=node.fields[key];
+    if(current!==undefined&&text===(Array.isArray(current)?current:[current]).map(String).join("\n"))continue;
+    const values=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    if(!values.length)throw Error("Заполните условие "+key);
+    if(key==="port"){
+      const numbers=values.map(Number);if(numbers.some(n=>!Number.isInteger(n)||n<1||n>65535))throw Error("Порт должен быть числом от 1 до 65535");
+      next[key]=typeof current==="number"&&numbers.length===1?numbers[0]:numbers;
+    }else next[key]=typeof current==="string"&&values.length===1?values[0]:values;
+  }
+  return next;
+}
+const matcherLabels:Record<string,string>={domain:"Точные домены",domain_suffix:"Суффиксы доменов",domain_keyword:"Ключевые слова",domain_regex:"Регулярные выражения",ip_cidr:"IP / CIDR",port:"Порты",port_range:"Диапазоны портов",network:"Сеть",rule_set:"Наборы правил",clash_mode:"Режим"};
+function MatchTree({node,onChange,sets,depth=0}:{node:MatchDraft;onChange:(v:MatchDraft)=>void;sets:string[];depth?:number}){
+  const patch=(delta:Partial<MatchDraft>)=>onChange({...node,...delta});
+  const [field,setField]=useState("domain");
+  const available=editableMatchFields.filter(k=>!["source_ip_cidr","protocol"].includes(k)&&!Object.hasOwn(node.fields,k));
+  return <div style={{padding:depth?8:0,borderLeft:depth?"2px solid var(--border)":undefined}}>
+    {node.logical?<><Field label="Совпадение">{select(node.mode,v=>patch({mode:v}),[["and","Все (AND)"],["or","Любое (OR)"]])}</Field>
+      {node.children.map((child,i)=><div key={child.id}><MatchTree node={child} depth={depth+1} sets={sets} onChange={v=>patch({children:node.children.map((x,j)=>j===i?v:x)})}/><Button onClick={()=>patch({children:node.children.filter((_,j)=>j!==i)})}>Удалить условие</Button></div>)}
+      {depth<12&&<div className="row-actions"><Button onClick={()=>patch({children:[...node.children,makeMatchDraft({})]})}>+ Условие</Button><Button onClick={()=>patch({children:[...node.children,makeMatchDraft({type:"logical",mode:"and",rules:[{}]})]})}>+ Группа</Button></div>}</>:<>
+      {Object.keys(node.fields).sort().map(key=><div key={key}><Field label={matcherLabels[key]??key}><textarea className="input" rows={3} value={node.fields[key]} onChange={e=>patch({fields:{...node.fields,[key]:e.target.value}})}/></Field>
+        {key==="rule_set"&&<select className="input" value="" onChange={e=>{const values=node.fields[key].split("\n").filter(Boolean);if(e.target.value&&!values.includes(e.target.value))patch({fields:{...node.fields,[key]:[...values,e.target.value].join("\n")}});}}><option value="">Выбрать набор</option>{sets.map(tag=><option key={tag}>{tag}</option>)}</select>}
+        <Button onClick={()=>{const fields={...node.fields};delete fields[key];patch({fields});}}>Удалить условие</Button></div>)}
+      {available.length>0&&<div className="row-actions">{select(available.includes(field)?field:available[0],setField,available.map(k=>[k,matcherLabels[k]??k]))}<Button onClick={()=>patch({fields:{...node.fields,[available.includes(field)?field:available[0]]:""}})}>+ Условие</Button></div>}
+      {depth<12&&<Button onClick={()=>onChange({...makeMatchDraft({type:"logical",mode:"and"}),children:[node]})}>Объединить в группу</Button>}
+    </>}
+    <Toggle label="Инвертировать (NOT)" value={node.inverted} onChange={v=>patch({inverted:v})}/>
+  </div>;
+}
+function CompactRouteEditor({initial,targets,endpoints,sets,onSave,onCancel}:{initial:Record<string,GraphValue>;targets:string[];endpoints:string[];sets:string[];onSave:(v:Record<string,GraphValue>)=>void;onCancel:()=>void}){
+  const [match,setMatch]=useState(()=>makeMatchDraft(Object.fromEntries(Object.entries(initial).filter(([k])=>!["action","outbound"].includes(k)))));
+  const [action,setAction]=useState(str(initial.action,"route")),[target,setTarget]=useState(str(initial.outbound,targets[0]??"")),[error,setError]=useState("");
+  return <div style={{border:"1px solid var(--border)",padding:12,borderRadius:8}}>
+    <strong>Условия целого правила</strong>
+    <Field label="Действие">{select(action,setAction,[["route","Маршрут"],["reject","Блокировать"]])}</Field>
+    {action==="route"&&<Field label="Через">{select(target,setTarget,withCurrent(pairs(targets),target))}</Field>}
+    <MatchTree node={match} onChange={setMatch} sets={sets}/>
+    {error&&<p role="alert">{error}</p>}
+    <div className="row-actions"><Button onClick={()=>{try{
+      const rule=compileMatchDraft(match);if(initial.action!==undefined||action!=="route")rule.action=action;if(action==="route")rule.outbound=target;
+      onSave(validateOrdinaryRule(rule,targets,endpoints));
+    }catch(e){setError(e instanceof Error?e.message:String(e));}}}>Готово</Button><Button onClick={onCancel}>Отмена</Button></div>
+  </div>;
+}
 function CompactRoutes({rules,root,onChange}:{rules:GraphValue[];root:GraphValue;onChange:(v:GraphValue[])=>void}){
   const [pending,setPending]=useState<{index:number;tag:string;target:string}|null>(null);
+  const [editing,setEditing]=useState<{index:number;value:Record<string,GraphValue>}|null>(null);
   const [search,setSearch]=useState("");
   const endpointTags=objects(object(root).endpoints).map(x=>str(x.tag)).filter(Boolean);
   const available=[...new Set(objects(object(root).outbounds).filter(x=>!["dns","block"].includes(str(x.type))).map(x=>str(x.tag)).filter(x=>x&&!endpointTags.includes(x)))];
+  const sets=objects(object(object(root).route).rule_set).map(x=>str(x.tag)).filter(Boolean);
   const apply=(index:number,tag:string|undefined,target:string)=>{try{onChange(retargetRule(rules,index,tag,target,available,endpointTags));}catch(e){showError(e);}};
+  const move=(index:number,d:number)=>{try{onChange(moveRule(rules,index,d,endpointTags));}catch(e){showError(e);}};
   return <details open><summary>Маршрутизация · {rules.length}</summary>
     <p className="hint">Порядок совпадает с действующим профилем. Служебные правила защищены.</p>
     <input className="input" placeholder="Поиск сервиса или назначения" value={search} onChange={e=>setSearch(e.target.value)}/>
+    <fieldset disabled={editing!==null||pending!==null} style={{border:0,padding:0,margin:0,minWidth:0}}>
     {rules.map((value,index)=>{
       if(!graphObject(value))return null;
-      const tags=routeSetTags(value),simple=isSimpleSetRule(value),locked=isProtectedRouteRule(value,endpointTags),target=str(value.outbound);
-      const names=simple?tags:[tags.join(" · ")||str(value.action,"Правило "+(index+1))];
+      const tags=routeSetTags(value),simple=isSimpleSetRule(value),locked=protectedAt(rules,index,endpointTags),target=str(value.outbound);
+      const domains=Array.isArray(value.domain)?value.domain.join(", "):str(value.domain,str(value.domain_suffix));
+      const names=simple?tags:[tags.join(" · ")||domains||str(value.action,"Правило "+(index+1))];
       return names.map((name,n)=>{
         if(search&&!((name+" "+target).toLowerCase().includes(search.toLowerCase())))return null;
         return <div key={index+":"+n} style={{padding:"7px 0",borderBottom:"1px solid var(--border)"}}>
           <div style={{display:"flex",alignItems:"center",gap:8}}>
             <span style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>{name} {locked&&<small> · защищено</small>}</span>
-            {locked?<span>{target||str(value.action,"—")}</span>:<select className="input" style={{width:"42%"}} aria-label={"Назначение "+name} disabled={pending!==null} value={target} onChange={e=>{
+            {locked||!target?<span>{target||str(value.action,"—")}</span>:<select className="input" style={{width:"42%"}} aria-label={"Назначение "+name} value={target} onChange={e=>{
               const next=e.target.value;if(simple&&tags.length>1)setPending({index,tag:name,target:next});else apply(index,simple?name:undefined,next);
             }}>{withCurrent(pairs(available),target).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>}
           </div>
-          {n===0&&<details><summary>Условия · правило {index+1}</summary>
-            {Object.entries(value).filter(([k])=>k!=="outbound"&&k!=="action").map(([k,v])=><div key={k}><strong>{k}</strong> · {Array.isArray(v)&&v.every(x=>typeof x==="string"||typeof x==="number")?v.join(", "):graphSummary(v,k)}</div>)}
+          {n===0&&<details><summary>Условия · правило {index+1}{simple&&tags.length>1?" · общие":""}</summary>
+            {Object.entries(value).filter(([k])=>k!=="outbound"&&k!=="action").map(([k,v])=><div key={k}><strong>{matcherLabels[k]??k}</strong> · {Array.isArray(v)&&v.every(x=>typeof x==="string"||typeof x==="number")?v.join(", "):graphSummary(v,k)}</div>)}
+            {!locked&&<div className="row-actions">
+              <Button onClick={()=>setEditing({index,value})}>Изменить</Button>
+              <Button disabled={protectedAt(rules,index-1,endpointTags)} onClick={()=>move(index,-1)}>↑</Button>
+              <Button disabled={protectedAt(rules,index+1,endpointTags)} onClick={()=>move(index,1)}>↓</Button>
+              <Button onClick={()=>setEditing({index:rules.length,value})}>Копировать</Button>
+              <Button onClick={()=>onChange(rules.filter((_,i)=>i!==index))}>Удалить правило</Button>
+            </div>}
           </details>}
         </div>;
       });
     })}
+    {systemBoundary(rules)>=0&&available.length>0&&<Button onClick={()=>setEditing({index:rules.length,value:{action:"route",outbound:available[0],domain:[]}})}>+ Правило</Button>}
+    </fieldset>
+    {editing&&<CompactRouteEditor key={editing.index} initial={editing.value} targets={available} endpoints={endpointTags} sets={sets} onCancel={()=>setEditing(null)} onSave={v=>{
+      if(editing.index===rules.length)onChange([...rules,v]);else if(!protectedAt(rules,editing.index,endpointTags))onChange(rules.map((r,i)=>i===editing.index?v:r));setEditing(null);
+    }}/>}
     {pending&&<div role="alert" style={{padding:8,border:"1px solid var(--border)"}}>
       <p>Выделить {pending.tag} перед остальными наборами исходного правила? При пересечении наборов новое назначение получит приоритет.</p>
       <Button onClick={()=>{apply(pending.index,pending.tag,pending.target);setPending(null);}}>Разделить и изменить</Button> <Button onClick={()=>setPending(null)}>Отмена</Button>
@@ -261,8 +338,8 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
       {actualSections.filter(([p])=>["route.rule_set","dns.servers"].includes(p.join("."))).map(([path,title])=><CompactResources key={path.join(".")} title={title} items={(child(path) as GraphValue[]|undefined)??[]} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
       <details><summary>Экспертные параметры · исходная структура</summary>
       {actualSections.filter(([p])=>!["route.rules","route.rule_set","dns.servers"].includes(p.join("."))).map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
-      </details>
       <GraphField name="Все параметры, включая дополнительные" value={draft} onChange={setDraft}/>
+      </details>
       <div className="row-actions">
         <Button disabled={!changed||saving} onClick={()=>{setSaving(true);void onCommit(draft).catch(showError).finally(()=>setSaving(false));}}>Проверить и сохранить настройки</Button>
         <Button disabled={!changed||saving} onClick={()=>setDraft(original)}>Отменить изменения</Button>

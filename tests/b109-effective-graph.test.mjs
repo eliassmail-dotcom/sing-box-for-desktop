@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {compileLocalProfile} from "../src/main/localGeneratorCompiler.mjs";
-import {makeGraphEdits,graphEqual,retargetRule,isProtectedRouteRule} from "../overlays/dashboard/effectiveGraph.mjs";
+import {makeGraphEdits,graphEqual,retargetRule,isProtectedRouteRule,systemBoundary,protectedAt,validateOrdinaryRule,moveRule} from "../overlays/dashboard/effectiveGraph.mjs";
 const node=(tag,server)=>({type:"vless",tag,server,server_port:443,uuid:"11111111-1111-4111-8111-111111111111",tls:{enabled:true,server_name:server}});
 const nodes=[node("Gemini Base","base.example.org"),node("Gemini other","other.example.org"),node("Белый список","white.example.org"),node("Россия transport","ru.example.org")];
 const raw=JSON.stringify(nodes),recipe={sourceKind:"paste",source:raw,variables:{EXCLUDED_NODE_NAME_PARTS:"Россия",WHITELIST_NODE_NAME_PARTS:"белый",RUSSIA_CHAIN_NODE_NAME_PARTS:"Россия",GEMINI_NODES:"Gemini",CORP_DNS_DYNAMIC:"true"},query:{platform:"windows",gmode:"true",gemini_dns:"true",ruchain:"true",corp:"true",corp_demo:"true",tail:"true"},policy:{}};
@@ -38,4 +38,18 @@ test("compact routing splits a simple OR list without duplicating or moving unre
   assert.equal(isProtectedRouteRule(rules[0],[]),true);
   assert.throws(()=>retargetRule(rules,0,undefined,"direct",["direct"],[]));
   assert.throws(()=>retargetRule([{...rules[1],domain:["x"]}],0,"b","direct",["direct"],[]));
+});
+
+test("ordinary domains and logical conditions after protected system boundary",()=>{
+  const rules=[{action:"sniff"},{action:"hijack-dns"},{clash_mode:"Global",action:"route",outbound:"proxy"},{ip_is_private:true,action:"route",outbound:"direct"},
+    {type:"logical",mode:"and",rules:[{domain_suffix:["example.org"]},{port:[443],invert:true}],action:"route",outbound:"proxy"},
+    {domain:["example.net"],action:"reject"}];
+  assert.equal(systemBoundary(rules),3);
+  assert.equal(protectedAt(rules,3,[]),true);
+  assert.equal(protectedAt(rules,4,[]),false);
+  assert.equal(protectedAt(rules,5,[]),false);
+  assert.deepEqual(validateOrdinaryRule(rules[4],["proxy"],[]),rules[4]);
+  assert.throws(()=>validateOrdinaryRule({domain:[],action:"route",outbound:"proxy"},["proxy"],[]));
+  assert.throws(()=>moveRule(rules,4,-1,[]));
+  assert.deepEqual(moveRule(rules,4,1,[]),[...rules.slice(0,4),rules[5],rules[4]]);
 });

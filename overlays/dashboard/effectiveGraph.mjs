@@ -63,7 +63,7 @@ export function isProtectedRouteRule(rule,endpoints){
 }
 export function retargetRule(rules,index,ruleSet,target,available,endpoints){
   const rule=rules[index];
-  if(isProtectedRouteRule(rule,endpoints)||!available.includes(target)||endpoints.includes(target))throw Error("Правило защищено или назначение недоступно");
+  if(protectedAt(rules,index,endpoints)||!available.includes(target)||endpoints.includes(target)||rule.action==="reject")throw Error("Правило защищено или назначение недоступно");
   if(rule.outbound===target)return rules;
   const changed={...rule,outbound:target},next=[...rules];
   if(ruleSet!==undefined){
@@ -76,4 +76,39 @@ export function retargetRule(rules,index,ruleSet,target,available,endpoints){
   }
   next[index]=changed;
   return next;
+}
+
+export const editableMatchFields=["domain","domain_suffix","domain_keyword","domain_regex","ip_cidr","source_ip_cidr","port","port_range","protocol","network","rule_set","clash_mode"];
+export function systemBoundary(rules){
+  const found=rules.flatMap((rule,i)=>object(rule)&&rule.ip_is_private===true&&(rule.action??"route")==="route"&&rule.outbound==="direct"&&Object.keys(rule).every(k=>["ip_is_private","action","outbound","type"].includes(k))?[i]:[]);
+  if(found.length!==1)return -1;
+  const before=rules.slice(0,found[0]);return before.some(r=>r?.action==="hijack-dns")&&before.some(r=>r?.clash_mode==="Global")?found[0]:-1;
+}
+export function ordinaryScope(scope,depth=0){
+  if(!object(scope)||depth>=16)return false;
+  const type=scope.type??"default";
+  if(type==="logical")return Object.keys(scope).every(k=>["type","mode","rules","invert"].includes(k))&&["and","or"].includes(scope.mode)&&Array.isArray(scope.rules)&&scope.rules.length>0&&scope.rules.every(x=>ordinaryScope(x,depth+1));
+  if(type!=="default"||Object.keys(scope).some(k=>!editableMatchFields.includes(k)&&!["type","invert"].includes(k))||!editableMatchFields.some(k=>own(scope,k)))return false;
+  if(editableMatchFields.some(k=>Array.isArray(scope[k])&&scope[k].length===0||typeof scope[k]==="string"&&!scope[k].trim()))return false;
+  if(["Direct","Global"].includes(scope.clash_mode)||own(scope,"source_ip_cidr")||own(scope,"protocol"))return false;
+  return !routeSetTags(scope).some(tag=>["corp","tailscale","localdev","bootstrap","private","lan","sso"].some(k=>tag.toLowerCase()===k||tag.toLowerCase().startsWith(k+"-")||tag.toLowerCase().startsWith(k+"_")));
+}
+export function protectedAt(rules,index,endpoints){
+  const rule=rules[index];if(!object(rule))return true;
+  const boundary=systemBoundary(rules);
+  if(boundary<0)return isProtectedRouteRule(rule,endpoints);
+  const action=rule.action??"route";
+  if(index<=boundary||!["route","reject"].includes(action)||action==="route"&&(typeof rule.outbound!=="string"||endpoints.includes(rule.outbound)||rule.outbound==="tailscale"))return true;
+  return !ordinaryScope(Object.fromEntries(Object.entries(rule).filter(([k])=>!["action","outbound"].includes(k))));
+}
+export function validateOrdinaryRule(rule,available,endpoints){
+  if(!object(rule))throw Error("Некорректное правило");
+  const action=rule.action??"route",scope=Object.fromEntries(Object.entries(rule).filter(([k])=>!["action","outbound"].includes(k)));
+  if(!ordinaryScope(scope)||!["route","reject"].includes(action)|| (action==="reject"?own(rule,"outbound"):typeof rule.outbound!=="string"||!available.includes(rule.outbound)||endpoints.includes(rule.outbound)||rule.outbound==="tailscale"))throw Error("Укажите условие и допустимое действие; системные условия защищены");
+  return rule;
+}
+export function moveRule(rules,index,direction,endpoints){
+  const next=index+direction;
+  if(Math.abs(direction)!==1||protectedAt(rules,index,endpoints)||protectedAt(rules,next,endpoints))throw Error("Нельзя менять порядок через защищённое правило");
+  const out=[...rules];[out[index],out[next]]=[out[next],out[index]];return out;
 }
