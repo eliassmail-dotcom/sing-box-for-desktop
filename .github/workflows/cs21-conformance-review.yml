@@ -1,0 +1,30 @@
+name: CS2.1 desktop conformance review
+on:
+  push:
+    branches: [review/cs21-conformance-b109]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: eliassmail-dotcom/sing-box-for-apple
+          ref: 49520883d886b97650bee5bfc2080648246b7cd3
+          path: apple-reference
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Pinned shared compiler and regression tests
+        env:
+          APPLE_COMPILER_PATH: apple-reference/ApplicationLibrary/LocalGenerator/LocalGeneratorBundle.swift
+        run: node --test tests/*.test.mjs
+      - name: Parse dashboard TypeScript
+        run: npx --yes --package=esbuild@0.25.12 esbuild overlays/dashboard/LocalGeneratorDialog.tsx --format=esm --outfile=/tmp/cs21-dashboard.js
