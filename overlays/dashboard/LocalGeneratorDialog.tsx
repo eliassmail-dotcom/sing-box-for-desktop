@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
 import { Button, Dialog, Field, Toggle } from "../components/ui";
-import { graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
+import { graphEqual, makeGraphEdits, routeSetTags, isSimpleSetRule, isProtectedRouteRule, retargetRule, type GraphValue } from "../lib/effectiveGraph.mjs";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
@@ -185,6 +185,62 @@ const actualSections:[string[],string][]=[
   [["route","rule_set"],"Наборы правил"],[["route","rules"],"Маршрутизация"],[["dns","servers"],"DNS-серверы и группы"],[["dns","rules"],"DNS-правила"],
   [["outbounds"],"Выходы, группы, стратегии и цепочки"],[["endpoints"],"Endpoints"],[["inbounds"],"Входы и TUN"],[["http_clients"],"HTTP-клиенты"],[["route"],"Все параметры маршрутизации"],[["dns"],"Все параметры DNS"],[["experimental"],"API и кэш"],[["lx"],"Параметры LX"]
 ];
+
+function CompactRoutes({rules,root,onChange}:{rules:GraphValue[];root:GraphValue;onChange:(v:GraphValue[])=>void}){
+  const [pending,setPending]=useState<{index:number;tag:string;target:string}|null>(null);
+  const [search,setSearch]=useState("");
+  const endpointTags=objects(object(root).endpoints).map(x=>str(x.tag)).filter(Boolean);
+  const available=[...new Set(objects(object(root).outbounds).map(x=>str(x.tag)).filter(x=>x&&!endpointTags.includes(x)))];
+  const apply=(index:number,tag:string|undefined,target:string)=>{try{onChange(retargetRule(rules,index,tag,target,available,endpointTags));}catch(e){showError(e);}};
+  return <details open><summary>Маршрутизация · {rules.length}</summary>
+    <p className="hint">Порядок совпадает с действующим профилем. Служебные правила защищены.</p>
+    <input className="input" placeholder="Поиск сервиса или назначения" value={search} onChange={e=>setSearch(e.target.value)}/>
+    {rules.map((value,index)=>{
+      if(!graphObject(value))return null;
+      const tags=routeSetTags(value),simple=isSimpleSetRule(value),locked=isProtectedRouteRule(value,endpointTags),target=str(value.outbound);
+      const names=simple?tags:[tags.join(" · ")||str(value.action,"Правило "+(index+1))];
+      return names.map((name,n)=>{
+        if(search&&!((name+" "+target).toLowerCase().includes(search.toLowerCase())))return null;
+        return <div key={index+":"+n} style={{padding:"7px 0",borderBottom:"1px solid var(--border)"}}>
+          <div style={{display:"flex",alignItems:"center",gap:8}}>
+            <span style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>{name} {locked&&<small> · защищено</small>}</span>
+            {locked?<span>{target||str(value.action,"—")}</span>:<select className="input" style={{width:"42%"}} aria-label={"Назначение "+name} value={target} onChange={e=>{
+              const next=e.target.value;if(simple&&tags.length>1)setPending({index,tag:name,target:next});else apply(index,simple?name:undefined,next);
+            }}>{withCurrent(pairs(available),target).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>}
+          </div>
+          {n===0&&<details><summary>Условия · правило {index+1}</summary>
+            {Object.entries(value).filter(([k])=>k!=="outbound"&&k!=="action").map(([k,v])=><div key={k}><strong>{k}</strong> · {Array.isArray(v)&&v.every(x=>typeof x==="string"||typeof x==="number")?v.join(", "):graphSummary(v,k)}</div>)}
+          </details>}
+        </div>;
+      });
+    })}
+    {pending&&<div role="alert" style={{padding:8,border:"1px solid var(--border)"}}>
+      <p>Выделить {pending.tag} перед остальными наборами исходного правила? При пересечении наборов новое назначение получит приоритет.</p>
+      <Button onClick={()=>{apply(pending.index,pending.tag,pending.target);setPending(null);}}>Разделить и изменить</Button> <Button onClick={()=>setPending(null)}>Отмена</Button>
+    </div>}
+  </details>;
+}
+function CompactResources({title,items,onChange}:{title:string;items:GraphValue[];onChange:(v:GraphValue[])=>void}){
+  const [search,setSearch]=useState("");
+  const replace=(i:number,key:string,value:GraphValue)=>onChange(items.map((r,j)=>i===j&&graphObject(r)?{...r,[key]:value}:r));
+  return <details><summary>{title} · {items.length}</summary>
+    {items.length>8&&<input className="input" placeholder="Поиск" value={search} onChange={e=>setSearch(e.target.value)}/>}
+    {items.map((r,i)=>{
+      if(!graphObject(r))return null;
+      const tag=str(r.tag,"№"+(i+1));
+      if(search&&!tag.toLowerCase().includes(search.toLowerCase()))return null;
+      return <details key={i}><summary>{tag} · {str(r.type)}</summary>
+        {Object.entries(r).filter(([k])=>k!=="tag"&&k!=="type").map(([k,v])=>
+          typeof v==="string"?<Field key={k} label={k}><input className="input" type={secretField(k)?"password":"text"} value={v} onChange={e=>replace(i,k,e.target.value)}/></Field>:
+          typeof v==="number"?<Field key={k} label={k}><input className="input" type="number" value={v} onChange={e=>{if(e.target.value!==""&&Number.isFinite(Number(e.target.value)))replace(i,k,Number(e.target.value));}}/></Field>:
+          typeof v==="boolean"?<Toggle key={k} label={k} value={v} onChange={x=>replace(i,k,x)}/>:
+          <GraphField key={k} name={k} value={v} onChange={x=>replace(i,k,x)}/>
+        )}
+      </details>;
+    })}
+  </details>;
+}
+
 function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onCommit:(draft:GraphValue)=>Promise<void>}){
   const original=useMemo(()=>JSON.parse(preview.json) as GraphValue,[preview.json]);
   const [draft,setDraft]=useState<GraphValue>(original),[saving,setSaving]=useState(false);
@@ -200,7 +256,12 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
   return <details open><summary>Фактическая конфигурация</summary>
     <p className="hint">Все действующие правила и списки из сформированного JSON. Изменения заменяют исходные значения. Windows сохраняет обязательные параметры привязки интерфейсов.</p>
     <fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
-      {actualSections.map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      {Array.isArray(child(["route","rules"]))&&<CompactRoutes rules={child(["route","rules"]) as GraphValue[]} root={draft} onChange={v=>setDraft(old=>replace(old,["route","rules"],v))}/>}
+      {(["route","dns"] as const).map(section=>{const current=child([section,"final"]);const available=objects(child(section==="route"?["outbounds"]:["dns","servers"])).map(x=>str(x.tag)).filter(Boolean);return typeof current==="string"?<Field key={section} label={section==="route"?"Маршрут по умолчанию":"DNS по умолчанию"}>{select(current,v=>setDraft(old=>replace(old,[section,"final"],v)),withCurrent(pairs(available),current))}</Field>:null;})}
+      {actualSections.filter(([p])=>["route.rule_set","dns.servers"].includes(p.join("."))).map(([path,title])=><CompactResources key={path.join(".")} title={title} items={(child(path) as GraphValue[]|undefined)??[]} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      <details><summary>Экспертные параметры · исходная структура</summary>
+      {actualSections.filter(([p])=>!["route.rules","route.rule_set","dns.servers"].includes(p.join("."))).map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      </details>
       <GraphField name="Все параметры, включая дополнительные" value={draft} onChange={setDraft}/>
       <div className="row-actions">
         <Button disabled={!changed||saving} onClick={()=>{setSaving(true);void onCommit(draft).catch(showError).finally(()=>setSaving(false));}}>Проверить и сохранить настройки</Button>

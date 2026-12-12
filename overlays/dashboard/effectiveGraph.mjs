@@ -46,3 +46,34 @@ export function makeGraphEdits(base,draft){
   walk([],base,draft);
   return result;
 }
+
+export function routeSetTags(rule){
+  const v=rule?.rule_set;
+  return typeof v==="string"?[v]:Array.isArray(v)&&v.every(x=>typeof x==="string")?v:[];
+}
+export function isSimpleSetRule(rule){
+  const tags=routeSetTags(rule);
+  return !!rule&&(rule.action??"route")==="route"&&typeof rule.outbound==="string"&&tags.length>0&&new Set(tags).size===tags.length&&Object.keys(rule).every(k=>["type","rule_set","action","outbound"].includes(k))&&(rule.type??"default")==="default";
+}
+export function isProtectedRouteRule(rule,endpoints){
+  if(!rule||(rule.action??"route")!=="route"||typeof rule.outbound!=="string")return true;
+  if(endpoints.includes(rule.outbound)||rule.outbound==="tailscale"||["ip_is_private","source_ip_cidr","inbound","protocol"].some(k=>Object.hasOwn(rule,k))||["Direct","Global"].includes(rule.clash_mode))return true;
+  const tags=routeSetTags(rule);
+  return !tags.length||tags.some(tag=>["corp","tailscale","localdev","bootstrap","private","lan","sso"].some(k=>tag.toLowerCase()===k||tag.toLowerCase().startsWith(k+"-")||tag.toLowerCase().startsWith(k+"_")));
+}
+export function retargetRule(rules,index,ruleSet,target,available,endpoints){
+  const rule=rules[index];
+  if(isProtectedRouteRule(rule,endpoints)||!available.includes(target)||endpoints.includes(target))throw Error("Правило защищено или назначение недоступно");
+  if(rule.outbound===target)return rules;
+  const changed={...rule,outbound:target},next=[...rules];
+  if(ruleSet!==undefined){
+    const tags=routeSetTags(rule);
+    if(!isSimpleSetRule(rule)||!tags.includes(ruleSet))throw Error("Нельзя разделить составное правило");
+    if(tags.length>1){
+      next.splice(index,1,{...changed,rule_set:[ruleSet]},{...rule,rule_set:tags.filter(x=>x!==ruleSet)});
+      return next;
+    }
+  }
+  next[index]=changed;
+  return next;
+}
