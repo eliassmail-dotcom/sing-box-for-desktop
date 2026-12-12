@@ -132,6 +132,7 @@ export interface GeneratorRecipe {
 export interface GeneratorPreview {
   ticket: string;
   json: string;
+  baselineJSON?: string;
   catalog: Array<Record<string, unknown>>;
   profiles: Array<Record<string, unknown>>;
   nodeCount: number;
