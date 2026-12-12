@@ -112,3 +112,63 @@ export function moveRule(rules,index,direction,endpoints){
   if(Math.abs(direction)!==1||protectedAt(rules,index,endpoints)||protectedAt(rules,next,endpoints))throw Error("Нельзя менять порядок через защищённое правило");
   const out=[...rules];[out[index],out[next]]=[out[next],out[index]];return out;
 }
+
+const dnsScope=rule=>Object.fromEntries(Object.entries(rule).filter(([k])=>!["action","server","tag","timeout"].includes(k)));
+function supportedDNSScope(scope,depth=0){
+  if(!object(scope)||depth>=16)return false;
+  if(scope.type==="logical")return Object.keys(scope).every(k=>["type","mode","rules","invert"].includes(k))&&["and","or"].includes(scope.mode)&&Array.isArray(scope.rules)&&scope.rules.length>0&&scope.rules.every(x=>supportedDNSScope(x,depth+1));
+  return Object.keys(scope).every(k=>["type","invert","domain","domain_suffix","domain_keyword","domain_regex","rule_set","clash_mode"].includes(k));
+}
+function referencesDNS(value,tag){
+  if(Array.isArray(value))return value.some(x=>referencesDNS(x,tag));
+  return object(value)&&(value.match_response===tag||Object.values(value).some(x=>referencesDNS(x,tag)));
+}
+export function dnsCascades(rules){
+  if(!Array.isArray(rules)||!rules.every(object))return [];
+  const result=[];let i=0;
+  while(i<rules.length){
+    const first=rules[i],id=first.tag,timeout=first.timeout;
+    if(first.action!=="evaluate"||typeof id!=="string"||!id.startsWith("dns-eval-")||typeof timeout!=="string"||typeof first.server!=="string"){i++;continue;}
+    const scope=dnsScope(first);
+    if(!supportedDNSScope(scope)){i++;continue;}
+    let cursor=i,servers=[],tags=[],valid=true;
+    while(cursor+2<rules.length&&rules[cursor].action==="evaluate"){
+      const step=rules[cursor],tag=tags.length?id+"-reserve":id;
+      if(tags.length>=2||typeof step.server!=="string"||step.tag!==tag||step.timeout!==timeout||!graphEqual(dnsScope(step),scope)){valid=false;break;}
+      const responseScope=scope.type==="logical"||scope.invert===true?{}:scope;
+      for(const [offset,code] of [[1,"NOERROR"],[2,"NXDOMAIN"]]){
+        if(!graphEqual(rules[cursor+offset],{...responseScope,match_response:tag,response_rcode:code,action:"respond"})){valid=false;break;}
+      }
+      if(!valid)break;
+      servers.push(step.server);tags.push(tag);cursor+=3;
+    }
+    const last=rules[cursor];
+    if(!valid||!tags.length||last?.action!=="route"||typeof last.server!=="string"||last.tag!==undefined||last.timeout!==timeout||!graphEqual(dnsScope(last),scope)){i++;continue;}
+    servers.push(last.server);
+    const indices=Array.from({length:cursor-i+1},(_,j)=>i+j),outside=rules.filter((_,j)=>!indices.includes(j));
+    const external=tags.some(tag=>outside.some(x=>x.tag===tag||referencesDNS(x,tag)));
+    const locked=["bootstrap","corp","tailscale","localdev"].some(k=>id.toLowerCase().includes(k))||servers.some(x=>["local","corp-dns","corp-dns-dynamic","tailscale-dns"].includes(x));
+    result.push({id,indices,scope,servers,timeout,writable:!locked&&!external&&(Object.keys(scope).length>0||cursor===rules.length-1)});
+    i=cursor+1;
+  }
+  return result;
+}
+export function linkedDNS(rule,rules){
+  const scope=Object.fromEntries(Object.entries(rule).filter(([k])=>!["action","outbound"].includes(k)));
+  return Object.keys(scope).length?dnsCascades(rules).filter(x=>graphEqual(x.scope,scope)):[];
+}
+export function replaceDNSCascade(rules,id,servers,timeout,available){
+  const found=dnsCascades(rules).filter(x=>x.id===id),b=found[0];
+  const fail=()=>{throw Error("Схема защищена, неоднозначна или содержит недопустимые серверы");};
+  if(found.length!==1||!b.writable||servers.length<2||servers.length>3||new Set(servers).size!==servers.length||servers.some(x=>!available.includes(x))||!/^[1-9][0-9]*(ms|s|m)$/.test(timeout))fail();
+  if(graphEqual(servers,b.servers)&&timeout===b.timeout)return rules;
+  const tags=servers.length===3?[id,id+"-reserve"]:[id],outside=rules.filter((_,i)=>!b.indices.includes(i));
+  if(tags.some(tag=>outside.some(x=>x.tag===tag||referencesDNS(x,tag))))fail();
+  const replacement=[];
+  for(let i=0;i<servers.length-1;i++){
+    replacement.push({...b.scope,action:"evaluate",server:servers[i],tag:tags[i],timeout});
+    for(const code of ["NOERROR","NXDOMAIN"])replacement.push({...(b.scope.type==="logical"||b.scope.invert===true?{}:b.scope),match_response:tags[i],response_rcode:code,action:"respond"});
+  }
+  replacement.push({...b.scope,action:"route",server:servers.at(-1),timeout});
+  const result=[...rules];result.splice(b.indices[0],b.indices.length,...replacement);return result;
+}

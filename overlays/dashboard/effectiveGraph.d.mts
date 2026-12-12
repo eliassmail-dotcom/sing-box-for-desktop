@@ -14,3 +14,8 @@ export function ordinaryScope(scope:Record<string,GraphValue>,depth?:number):boo
 export function protectedAt(rules:GraphValue[],index:number,endpoints:string[]):boolean;
 export function validateOrdinaryRule(rule:Record<string,GraphValue>,available:string[],endpoints:string[]):Record<string,GraphValue>;
 export function moveRule(rules:GraphValue[],index:number,direction:number,endpoints:string[]):GraphValue[];
+
+export type DNSCascade={id:string;indices:number[];scope:Record<string,GraphValue>;servers:string[];timeout:string;writable:boolean};
+export function dnsCascades(rules:GraphValue[]):DNSCascade[];
+export function linkedDNS(rule:Record<string,GraphValue>,rules:GraphValue[]):DNSCascade[];
+export function replaceDNSCascade(rules:GraphValue[],id:string,servers:string[],timeout:string,available:string[]):GraphValue[];

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {compileLocalProfile} from "../src/main/localGeneratorCompiler.mjs";
-import {makeGraphEdits,graphEqual,retargetRule,isProtectedRouteRule,systemBoundary,protectedAt,validateOrdinaryRule,moveRule} from "../overlays/dashboard/effectiveGraph.mjs";
+import {makeGraphEdits,graphEqual,retargetRule,isProtectedRouteRule,systemBoundary,protectedAt,validateOrdinaryRule,moveRule,dnsCascades,linkedDNS,replaceDNSCascade} from "../overlays/dashboard/effectiveGraph.mjs";
 const node=(tag,server)=>({type:"vless",tag,server,server_port:443,uuid:"11111111-1111-4111-8111-111111111111",tls:{enabled:true,server_name:server}});
 const nodes=[node("Gemini Base","base.example.org"),node("Gemini other","other.example.org"),node("Белый список","white.example.org"),node("Россия transport","ru.example.org")];
 const raw=JSON.stringify(nodes),recipe={sourceKind:"paste",source:raw,variables:{EXCLUDED_NODE_NAME_PARTS:"Россия",WHITELIST_NODE_NAME_PARTS:"белый",RUSSIA_CHAIN_NODE_NAME_PARTS:"Россия",GEMINI_NODES:"Gemini",CORP_DNS_DYNAMIC:"true"},query:{platform:"windows",gmode:"true",gemini_dns:"true",ruchain:"true",corp:"true",corp_demo:"true",tail:"true"},policy:{}};
@@ -52,4 +52,22 @@ test("ordinary domains and logical conditions after protected system boundary",(
   assert.throws(()=>validateOrdinaryRule({domain:[],action:"route",outbound:"proxy"},["proxy"],[]));
   assert.throws(()=>moveRule(rules,4,-1,[]));
   assert.deepEqual(moveRule(rules,4,1,[]),[...rules.slice(0,4),rules[5],rules[4]]);
+});
+
+test("real generated DNS cascade can change order and reserve levels without touching other rules",()=>{
+  const rules=graph.dns.rules;
+  const bindings=dnsCascades(rules),apple=bindings.find(x=>x.id==="dns-eval-apple-direct");
+  assert.ok(apple?.writable);
+  assert.ok(bindings.some(x=>x.id==="dns-eval-default-proxy"&&x.writable));
+  assert.ok(bindings.some(x=>x.id==="dns-eval-bootstrap"&&!x.writable));
+  const route=graph.route.rules.find(x=>graphEqual(x.rule_set,["apple-domains"]));
+  assert.equal(linkedDNS(route,rules)[0].id,apple.id);
+  const available=graph.dns.servers.map(x=>x.tag);
+  const third=available.find(x=>!apple.servers.includes(x)&&x==="proxy-reserve");
+  const servers=[...apple.servers].reverse().concat(third);
+  const changed=replaceDNSCascade(rules,apple.id,servers,"2s",available);
+  assert.deepEqual(dnsCascades(changed).find(x=>x.id===apple.id).servers,servers);
+  assert.deepEqual(changed.slice(0,apple.indices[0]),rules.slice(0,apple.indices[0]));
+  assert.deepEqual(changed.slice(apple.indices[0]+7),rules.slice(apple.indices.at(-1)+1));
+  assert.throws(()=>replaceDNSCascade([...rules,{action:"respond",match_response:apple.id}],apple.id,servers,"2s",available));
 });

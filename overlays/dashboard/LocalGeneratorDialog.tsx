@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
 import { Button, Dialog, Field, Toggle } from "../components/ui";
-import { graphEqual, makeGraphEdits, routeSetTags, isSimpleSetRule, retargetRule, editableMatchFields, systemBoundary, protectedAt, validateOrdinaryRule, moveRule, type GraphValue } from "../lib/effectiveGraph.mjs";
+import { graphEqual, makeGraphEdits, routeSetTags, isSimpleSetRule, retargetRule, editableMatchFields, systemBoundary, protectedAt, validateOrdinaryRule, moveRule, dnsCascades, linkedDNS, replaceDNSCascade, type DNSCascade, type GraphValue } from "../lib/effectiveGraph.mjs";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
@@ -246,10 +246,52 @@ function CompactRouteEditor({initial,targets,endpoints,sets,onSave,onCancel}:{in
     }catch(e){setError(e instanceof Error?e.message:String(e));}}}>Готово</Button><Button onClick={onCancel}>Отмена</Button></div>
   </div>;
 }
-function CompactRoutes({rules,root,onChange}:{rules:GraphValue[];root:GraphValue;onChange:(v:GraphValue[])=>void}){
+
+function dnsCascadeTitle(b:DNSCascade){
+  const titles:Record<string,string>={"dns-eval-mode-direct":"Direct DNS","dns-eval-mode-proxy":"Proxy DNS","dns-eval-default-proxy":"Остальные DNS-запросы","dns-eval-bootstrap":"DNS имён узлов · bootstrap"};
+  return titles[b.id]??(routeSetTags(b.scope).join(" · ")||str(b.scope.clash_mode,b.id));
+}
+function CompactDNSCascadeEditor({binding,available,onSave,onCancel}:{binding:DNSCascade;available:string[];onSave:(servers:string[],timeout:string)=>void;onCancel:()=>void}){
+  const [servers,setServers]=useState(binding.servers),[timeout,setTimeout]=useState(binding.timeout),[error,setError]=useState("");
+  const add=available.find(x=>!servers.includes(x));
+  return <div style={{border:"1px solid var(--border)",padding:10,borderRadius:8}}>
+    <strong>{dnsCascadeTitle(binding)}</strong>
+    {servers.map((server,i)=><Field key={i} label={["Основной","Резервный","Аварийный"][i]}>{select(server,v=>setServers(old=>old.map((x,j)=>j===i?v:x)),withCurrent(pairs(available),server),!binding.writable)}</Field>)}
+    {binding.writable&&<><Field label="Тайм-аут"><input className="input" value={timeout} onChange={e=>setTimeout(e.target.value)}/></Field>
+      {servers.length<3&&add&&<Button onClick={()=>setServers(old=>[...old,add])}>Добавить аварийный уровень</Button>}
+      {servers.length>2&&<Button onClick={()=>setServers(old=>old.slice(0,-1))}>Удалить последний уровень</Button>}</>}
+    <p className="hint">Последовательный резерв: evaluate, принятие NOERROR/NXDOMAIN, затем следующий уровень.</p>
+    {error&&<p role="alert">{error}</p>}
+    <div className="row-actions">{binding.writable&&<Button onClick={()=>{try{onSave(servers,timeout)}catch(e){setError(e instanceof Error?e.message:String(e));}}}>Готово</Button>}<Button onClick={onCancel}>Отмена</Button></div>
+  </div>;
+}
+function CompactDNS({rules,root,onChange}:{rules:GraphValue[];root:GraphValue;onChange:(v:GraphValue[])=>void}){
+  const [edit,setEdit]=useState<DNSCascade|null>(null);
+  const available=objects(object(object(root).dns).servers).map(x=>str(x.tag)).filter(Boolean);
+  const cascades=dnsCascades(rules),covered=new Set(cascades.flatMap(x=>x.indices));
+  return <details><summary>DNS · схемы и приоритеты</summary>
+    {cascades.map(b=><div key={b.id+":"+b.indices[0]} style={{padding:8,borderBottom:"1px solid var(--border)"}}>
+      <strong>{dnsCascadeTitle(b)}</strong><div>{b.servers.join(" → ")} · {b.timeout}</div>
+      <Button disabled={edit!==null} onClick={()=>setEdit(b)}>{b.writable?"Изменить":"Просмотр"}</Button>
+    </div>)}
+    {edit&&<CompactDNSCascadeEditor key={edit.id} binding={edit} available={available} onCancel={()=>setEdit(null)} onSave={(servers,timeout)=>{
+      const current=dnsCascades(rules).find(b=>b.id===edit.id);
+      if(!current||!graphEqual(current,edit))throw Error("Схема изменилась. Перечитайте профиль.");
+      onChange(replaceDNSCascade(rules,edit.id,servers,timeout,available));setEdit(null);
+    }}/>}
+    <details><summary>Другие технические правила · {rules.length-covered.size}</summary>
+      {rules.map((r,i)=>!covered.has(i)?<div key={i}>№{i+1} · {graphSummary(r)}</div>:null)}
+    </details>
+  </details>;
+}
+
+function CompactRoutes({rules,root,onChange,onDNSChange}:{rules:GraphValue[];root:GraphValue;onChange:(v:GraphValue[])=>void;onDNSChange:(v:GraphValue[])=>void}){
   const [pending,setPending]=useState<{index:number;tag:string;target:string}|null>(null);
   const [editing,setEditing]=useState<{index:number;value:Record<string,GraphValue>}|null>(null);
   const [search,setSearch]=useState("");
+  const [dnsEdit,setDNSEdit]=useState<DNSCascade|null>(null);
+  const dnsRules=(object(object(root).dns).rules??[]) as GraphValue[];
+  const dnsAvailable=objects(object(object(root).dns).servers).map(x=>str(x.tag)).filter(Boolean);
   const endpointTags=objects(object(root).endpoints).map(x=>str(x.tag)).filter(Boolean);
   const available=[...new Set(objects(object(root).outbounds).filter(x=>!["dns","block"].includes(str(x.type))).map(x=>str(x.tag)).filter(x=>x&&!endpointTags.includes(x)))];
   const sets=objects(object(object(root).route).rule_set).map(x=>str(x.tag)).filter(Boolean);
@@ -258,7 +300,7 @@ function CompactRoutes({rules,root,onChange}:{rules:GraphValue[];root:GraphValue
   return <details open><summary>Маршрутизация · {rules.length}</summary>
     <p className="hint">Порядок совпадает с действующим профилем. Служебные правила защищены.</p>
     <input className="input" placeholder="Поиск сервиса или назначения" value={search} onChange={e=>setSearch(e.target.value)}/>
-    <fieldset disabled={editing!==null||pending!==null} style={{border:0,padding:0,margin:0,minWidth:0}}>
+    <fieldset disabled={editing!==null||pending!==null||dnsEdit!==null} style={{border:0,padding:0,margin:0,minWidth:0}}>
     {rules.map((value,index)=>{
       if(!graphObject(value))return null;
       const tags=routeSetTags(value),simple=isSimpleSetRule(value),locked=protectedAt(rules,index,endpointTags),target=str(value.outbound);
@@ -277,6 +319,7 @@ function CompactRoutes({rules,root,onChange}:{rules:GraphValue[];root:GraphValue
             {Object.entries(value).filter(([k])=>k!=="outbound"&&k!=="action").map(([k,v])=><div key={k}><strong>{matcherLabels[k]??k}</strong> · {Array.isArray(v)&&v.every(x=>typeof x==="string"||typeof x==="number")?v.join(", "):graphSummary(v,k)}</div>)}
             {!locked&&<div className="row-actions">
               <Button onClick={()=>setEditing({index,value})}>Изменить</Button>
+              {linkedDNS(value,dnsRules).map(b=><Button key={b.id} onClick={()=>setDNSEdit(b)}>DNS · {dnsCascadeTitle(b)}</Button>)}
               <Button disabled={protectedAt(rules,index-1,endpointTags)} onClick={()=>move(index,-1)}>↑</Button>
               <Button disabled={protectedAt(rules,index+1,endpointTags)} onClick={()=>move(index,1)}>↓</Button>
               <Button onClick={()=>setEditing({index:rules.length,value})}>Копировать</Button>
@@ -290,6 +333,9 @@ function CompactRoutes({rules,root,onChange}:{rules:GraphValue[];root:GraphValue
     </fieldset>
     {editing&&<CompactRouteEditor key={editing.index} initial={editing.value} targets={available} endpoints={endpointTags} sets={sets} onCancel={()=>setEditing(null)} onSave={v=>{
       if(editing.index===rules.length)onChange([...rules,v]);else if(!protectedAt(rules,editing.index,endpointTags))onChange(rules.map((r,i)=>i===editing.index?v:r));setEditing(null);
+    }}/>}
+    {dnsEdit&&<CompactDNSCascadeEditor key={dnsEdit.id} binding={dnsEdit} available={dnsAvailable} onCancel={()=>setDNSEdit(null)} onSave={(servers,timeout)=>{
+      const current=dnsCascades(dnsRules).find(b=>b.id===dnsEdit.id);if(!current||!graphEqual(current,dnsEdit))throw Error("Схема изменилась. Перечитайте профиль.");onDNSChange(replaceDNSCascade(dnsRules,dnsEdit.id,servers,timeout,dnsAvailable));setDNSEdit(null);
     }}/>}
     {pending&&<div role="alert" style={{padding:8,border:"1px solid var(--border)"}}>
       <p>Выделить {pending.tag} перед остальными наборами исходного правила? При пересечении наборов новое назначение получит приоритет.</p>
@@ -333,11 +379,12 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
   return <details open><summary>Фактическая конфигурация</summary>
     <p className="hint">Все действующие правила и списки из сформированного JSON. Изменения заменяют исходные значения. Windows сохраняет обязательные параметры привязки интерфейсов.</p>
     <fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
-      {Array.isArray(child(["route","rules"]))&&<CompactRoutes rules={child(["route","rules"]) as GraphValue[]} root={draft} onChange={v=>setDraft(old=>replace(old,["route","rules"],v))}/>}
+      {Array.isArray(child(["route","rules"]))&&<CompactRoutes rules={child(["route","rules"]) as GraphValue[]} root={draft} onChange={v=>setDraft(old=>replace(old,["route","rules"],v))} onDNSChange={v=>setDraft(old=>replace(old,["dns","rules"],v))}/>}
+      {Array.isArray(child(["dns","rules"]))&&<CompactDNS rules={child(["dns","rules"]) as GraphValue[]} root={draft} onChange={v=>setDraft(old=>replace(old,["dns","rules"],v))}/>}
       {(["route","dns"] as const).map(section=>{const current=child([section,"final"]);const available=objects(child(section==="route"?["outbounds"]:["dns","servers"])).filter(x=>section==="dns"||!["dns","block"].includes(str(x.type))).map(x=>str(x.tag)).filter(Boolean);return typeof current==="string"?<Field key={section} label={section==="route"?"Маршрут по умолчанию":"DNS по умолчанию"}>{select(current,v=>setDraft(old=>replace(old,[section,"final"],v)),withCurrent(pairs(available),current))}</Field>:null;})}
       {actualSections.filter(([p])=>["route.rule_set","dns.servers"].includes(p.join("."))).map(([path,title])=><CompactResources key={path.join(".")} title={title} items={(child(path) as GraphValue[]|undefined)??[]} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
       <details><summary>Экспертные параметры · исходная структура</summary>
-      {actualSections.filter(([p])=>!["route.rules","route.rule_set","dns.servers"].includes(p.join("."))).map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      {actualSections.filter(([p])=>!["route.rules","route.rule_set","dns.servers","dns.rules"].includes(p.join("."))).map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
       <GraphField name="Все параметры, включая дополнительные" value={draft} onChange={setDraft}/>
       </details>
       <div className="row-actions">
