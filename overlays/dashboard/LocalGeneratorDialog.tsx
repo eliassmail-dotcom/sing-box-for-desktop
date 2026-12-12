@@ -135,7 +135,6 @@ function StudioEditor({policy,onChange,query,preview}:{policy:Policy;onChange:(n
 
 // Full structured editor of the accepted graph, including unknown fields.
 const graphObject=(v:GraphValue):v is {[key:string]:GraphValue}=>v!==null&&typeof v==="object"&&!Array.isArray(v);
-const graphKind=(v:GraphValue)=>v===null?"null":Array.isArray(v)?"array":typeof v;
 const secretField=(key:string)=>/password|passwd|secret|token|private.key|uuid|credential|authorization|cookie|api.key|short.id/i.test(key);
 const graphInitial=(type:string):GraphValue=>type==="object"?{}:type==="array"?[]:type==="boolean"?false:type==="number"?0:type==="null"?null:"";
 const graphSummary=(v:GraphValue,key=""):string=>{
