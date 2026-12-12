@@ -37,6 +37,7 @@ export interface DesktopGeneratorRecipe {
 export interface DesktopGeneratorPreview {
   ticket: string;
   json: string;
+  baselineJSON?: string;
   catalog: Array<Record<string,unknown>>;
   profiles: Array<Record<string,unknown>>;
   nodeCount: number;
