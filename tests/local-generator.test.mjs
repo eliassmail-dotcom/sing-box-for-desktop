@@ -18,7 +18,7 @@ function reference(raw,recipe,mode="generate"){
   return result;
 }
 test("exact Apple Config Studio 2.0 compiler pin",()=>{
-  assert.equal(appleCompilerCommit,"64a5d46ca8856278128ccdf4c3e028c581542c21");
+  assert.equal(appleCompilerCommit,"b104e8e3a31c17f6fe77d290f9e0fa568af38b2a");
   if(process.env.APPLE_COMPILER_PATH){
     const swift=readFileSync(process.env.APPLE_COMPILER_PATH,"utf8").replace(/\r\n/g,"\n");
     const bytes=Buffer.from(swift,"utf8");
