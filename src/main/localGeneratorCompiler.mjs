@@ -101,13 +101,17 @@ export function compileLocalProfile(raw, input, mode="generate") {
   // Keep the compiler byte-identical with iOS and alpha.68. B93/B95
   // Windows acceptance requires automatic interface selection and no
   // strict_route on the TUN inbound (otherwise LAN can be blocked).
-  if (typeof result.json === "string") {
-    const graph = JSON.parse(result.json);
+  const platformGraph = json => {
+    const graph = JSON.parse(json);
     if (plain(graph.route)) graph.route.auto_detect_interface = true;
     for (const inbound of graph.inbounds ?? []) {
       if (inbound.type === "tun") delete inbound.strict_route;
     }
-    result.json = JSON.stringify(graph, null, 2) + "\n";
+    return JSON.stringify(graph, null, 2) + "\n";
+  };
+  if (typeof result.json === "string") {
+    result.json = platformGraph(result.json);
+    if (typeof result.baselineJSON === "string") result.baselineJSON = platformGraph(result.baselineJSON);
   }
   return result;
 }
