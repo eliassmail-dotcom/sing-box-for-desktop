@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
 import { Button, Dialog, Field, Toggle } from "../components/ui";
+import { graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
@@ -132,6 +133,84 @@ function StudioEditor({policy,onChange,query,preview}:{policy:Policy;onChange:(n
   </details>;
 }
 
+// Full structured editor of the accepted graph, including unknown fields.
+const graphObject=(v:GraphValue):v is {[key:string]:GraphValue}=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+const graphKind=(v:GraphValue)=>v===null?"null":Array.isArray(v)?"array":typeof v;
+const secretField=(key:string)=>/password|passwd|secret|token|private.key|uuid|credential|authorization|cookie|api.key|short.id/i.test(key);
+const graphInitial=(type:string):GraphValue=>type==="object"?{}:type==="array"?[]:type==="boolean"?false:type==="number"?0:type==="null"?null:"";
+const graphSummary=(v:GraphValue,key=""):string=>{
+  if(secretField(key))return "••••••";
+  if(Array.isArray(v))return String(v.length)+" элементов";
+  if(graphObject(v))return String(v.tag??v.type??v.action??Object.keys(v).length+" полей");
+  if(typeof v==="string"){
+    if(/^[a-z][a-z0-9+.-]*:\/\//i.test(v)){try{const u=new URL(v);if(u.username||u.password||u.search)return u.origin+u.pathname+" · параметры скрыты";}catch{/* not URL */}}
+    return v.slice(0,160);
+  }
+  return String(v);
+};
+function GraphField({name,value,onChange,level=0}:{name:string;value:GraphValue;onChange:(v:GraphValue)=>void;level?:number}){
+  const [open,setOpen]=useState(false),[newKey,setNewKey]=useState(""),[newType,setNewType]=useState("string"),[search,setSearch]=useState("");
+  const add=()=>{
+    if(Array.isArray(value))onChange([...value,graphInitial(newType)]);
+    else if(graphObject(value)&&newKey.trim()&&!Object.hasOwn(value,newKey)&&!["__proto__","constructor","prototype"].includes(newKey)){onChange({...value,[newKey]:graphInitial(newType)});setNewKey("");}
+  };
+  if(Array.isArray(value)||graphObject(value)){
+    const array=Array.isArray(value);
+    const entries:[string,GraphValue][]=array?value.map((v,i)=>[String(i),v]):Object.entries(value);
+    const filter=search.trim().toLowerCase();
+    return <details open={open} onToggle={e=>setOpen(e.currentTarget.open)} style={{marginLeft:level?8:0,marginBlock:4}}>
+      <summary>{name} · {graphSummary(value)}</summary>
+      {open&&<div style={{padding:6,maxHeight:level===0?480:undefined,overflowY:level===0?"auto":undefined}}>
+        {entries.length>12&&<input className="input" placeholder="Поиск" value={search} onChange={e=>setSearch(e.target.value)}/>}
+        {entries.filter(([key,v])=>!filter||key.toLowerCase().includes(filter)||graphSummary(v,key).toLowerCase().includes(filter)||graphObject(v)&&String(v.url??v.outbound??v.server??"").toLowerCase().includes(filter)).map(([key,v])=><div key={key} style={{borderBottom:"1px solid var(--border)",paddingBlock:4}}>
+          <GraphField name={array?(graphObject(v)?String(v.tag??v.action??v.type??"№"+(Number(key)+1)):"№"+(Number(key)+1)):key} value={v} level={level+1} onChange={next=>{if(Array.isArray(value))onChange(value.map((x,i)=>i===Number(key)?next:x));else onChange({...value,[key]:next});}}/>
+          <div className="row-actions">
+            {Array.isArray(value)&&!filter&&<><Button disabled={Number(key)===0} onClick={()=>{const next=[...value],i=Number(key);[next[i-1],next[i]]=[next[i],next[i-1]];onChange(next);}}>↑</Button><Button disabled={Number(key)===value.length-1} onClick={()=>{const next=[...value],i=Number(key);[next[i+1],next[i]]=[next[i],next[i+1]];onChange(next);}}>↓</Button></>}
+            <Button onClick={()=>{if(Array.isArray(value))onChange(value.filter((_,i)=>i!==Number(key)));else{const next={...value};delete next[key];onChange(next);}}}>Удалить</Button>
+          </div>
+        </div>)}
+        <div className="row-actions" style={{flexWrap:"wrap"}}>
+          {!array&&<input className="input" placeholder="Имя параметра" value={newKey} onChange={e=>setNewKey(e.target.value)}/>}
+          <select className="input" value={newType} onChange={e=>setNewType(e.target.value)}>{[["string","Строка"],["number","Число"],["boolean","Да / нет"],["array","Список"],["object","Объект / правило"],["null","Null"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
+          <Button disabled={!array&&(!newKey.trim()||Object.hasOwn(value,newKey)||["__proto__","constructor","prototype"].includes(newKey))} onClick={add}>Добавить</Button>
+        </div>
+      </div>}
+    </details>;
+  }
+  if(typeof value==="boolean")return <Toggle label={name} value={value} onChange={onChange}/>;
+  if(value===null)return <Field label={name}><span>Null · не задано</span></Field>;
+  if(typeof value==="number")return <Field label={name}><input className="input" type="number" step="any" value={value} onChange={e=>{if(e.target.value!==""&&Number.isFinite(Number(e.target.value)))onChange(Number(e.target.value));}}/></Field>;
+  return <Field label={name}><input className="input" type={secretField(name)?"password":"text"} value={value} onChange={e=>onChange(e.target.value)}/></Field>;
+}
+const actualSections:[string[],string][]=[
+  [["route","rule_set"],"Наборы правил"],[["route","rules"],"Маршрутизация"],[["dns","servers"],"DNS-серверы и группы"],[["dns","rules"],"DNS-правила"],
+  [["outbounds"],"Выходы, группы, стратегии и цепочки"],[["endpoints"],"Endpoints"],[["inbounds"],"Входы и TUN"],[["http_clients"],"HTTP-клиенты"],[["route"],"Все параметры маршрутизации"],[["dns"],"Все параметры DNS"],[["experimental"],"API и кэш"],[["lx"],"Параметры LX"]
+];
+function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onCommit:(draft:GraphValue)=>Promise<void>}){
+  const original=useMemo(()=>JSON.parse(preview.json) as GraphValue,[preview.json]);
+  const [draft,setDraft]=useState<GraphValue>(original),[saving,setSaving]=useState(false);
+  useEffect(()=>setDraft(original),[original]);
+  const child=(path:string[])=>path.reduce<GraphValue|undefined>((v,k)=>v!==undefined&&graphObject(v)?v[k]:undefined,draft);
+  const replace=(root:GraphValue,path:string[],value:GraphValue):GraphValue=>{
+    if(!path.length)return value;
+    const [key,...rest]=path;
+    if(!graphObject(root))throw Error("INVALID_GRAPH");
+    return {...root,[key]:replace(root[key]??{},rest,value)};
+  };
+  const changed=!graphEqual(original,draft);
+  return <details open><summary>Фактическая конфигурация</summary>
+    <p className="hint">Все действующие правила и списки из сформированного JSON. Изменения заменяют исходные значения. Windows сохраняет обязательные параметры привязки интерфейсов.</p>
+    <fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
+      {actualSections.map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      <GraphField name="Все параметры, включая дополнительные" value={draft} onChange={setDraft}/>
+      <div className="row-actions">
+        <Button disabled={!changed||saving} onClick={()=>{setSaving(true);void onCommit(draft).catch(showError).finally(()=>setSaving(false));}}>Проверить и сохранить настройки</Button>
+        <Button disabled={!changed||saving} onClick={()=>setDraft(original)}>Отменить изменения</Button>
+      </div>
+    </fieldset>
+  </details>;
+}
+
 export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;profile?:DesktopProfile;onClose:()=>void}){
   const migrating=profile?.type==="remote";
   const [recipe,setRecipe]=useState(()=>{
@@ -168,6 +247,13 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
         if(!current)return;
         if(!result)throw Error("GENERATOR_RECIPE_MISSING");
         setRecipe(result);setVariableText(formatVariables(result.variables));setLoaded(true);
+        if(host.profiles.previewGenerator){
+          setBusy(true);
+          void host.profiles.previewGenerator(result,profile.id,false,draftId,"generate",false).then(next=>{
+            if(!current)return;
+            setPreview(next);setCatalog(next);setRecipe(old=>({...old,policy:next.policy,archivedOverrides:next.archivedOverrides}));
+          }).catch(showError).finally(()=>{if(current)setBusy(false);});
+        }
       }).catch(showError);
     }
     return ()=>{current=false;};
@@ -211,6 +297,20 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
       }
     }catch(error){showError(error);}finally{setBusy(false);}
   };
+  const commitEffectiveGraph=async(draft:GraphValue)=>{
+    if(!preview?.json||!host.profiles.previewGenerator||busy)throw Error("Сформируйте текущую конфигурацию");
+    const baseline=JSON.parse(preview.baselineJSON??preview.json) as GraphValue;
+    const edits=makeGraphEdits(baseline,draft);
+    const nextPolicy={...recipe.policy};
+    if(edits.length)nextPolicy.graphEdits=edits;else delete nextPolicy.graphEdits;
+    setBusy(true);
+    try{
+      const normalized={...recipe,variables:parseVariables(variableText),policy:nextPolicy};
+      const next=await host.profiles.previewGenerator(normalized,profile?.id,false,draftId,"generate",migrating);
+      if(!next.json||!graphEqual(JSON.parse(next.json),draft))throw Error("Конфигурация источника или параметры платформы изменились. Перечитайте профиль.");
+      setRecipe(old=>({...old,policy:next.policy,archivedOverrides:next.archivedOverrides}));setPreview(next);setCatalog(next);setDirty(true);
+    }finally{setBusy(false);}
+  };
   const apply=async(start:boolean)=>{
     if(!preview||!host.profiles.applyGenerator)return;
     setBusy(true);try{
@@ -239,7 +339,8 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
         <Field label="Tailscale">{select(recipe.query.tail==="true"?(recipe.query.tail_vpn==="true"?"vpn":"direct"):"off",setTail,[["off","Выключен"],["direct","Напрямую"],["vpn","Через VPN"]])}</Field>
         <Toggle label="Торренты напрямую" value={recipe.query.torrent==="direct"} onChange={on=>query("torrent",on?"direct":undefined)}/>
       </details>
-      <StudioEditor policy={policy} onChange={changePolicy} query={recipe.query} preview={preview??catalog}/>
+      {preview?.json?<EffectiveStudio preview={preview} onCommit={commitEffectiveGraph}/>:<p className="hint">Сформируйте конфигурацию, чтобы увидеть и редактировать все действующие настройки.</p>}
+      <details><summary>Дополнительные политики прежних версий</summary><StudioEditor policy={policy} onChange={changePolicy} query={recipe.query} preview={preview??catalog}/></details>
       <details open><summary>Транспорт и устойчивость</summary>
         {transport.map(flag)}
         <Field label="FinalMask">{select(recipe.query.finalmask??"false",v=>query("finalmask",v),[["false","Выключен"],["true","Включён"],["extended","Extended"]])}</Field>
