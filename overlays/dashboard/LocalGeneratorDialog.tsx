@@ -190,7 +190,7 @@ function CompactRoutes({rules,root,onChange}:{rules:GraphValue[];root:GraphValue
   const [pending,setPending]=useState<{index:number;tag:string;target:string}|null>(null);
   const [search,setSearch]=useState("");
   const endpointTags=objects(object(root).endpoints).map(x=>str(x.tag)).filter(Boolean);
-  const available=[...new Set(objects(object(root).outbounds).map(x=>str(x.tag)).filter(x=>x&&!endpointTags.includes(x)))];
+  const available=[...new Set(objects(object(root).outbounds).filter(x=>!["dns","block"].includes(str(x.type))).map(x=>str(x.tag)).filter(x=>x&&!endpointTags.includes(x)))];
   const apply=(index:number,tag:string|undefined,target:string)=>{try{onChange(retargetRule(rules,index,tag,target,available,endpointTags));}catch(e){showError(e);}};
   return <details open><summary>Маршрутизация · {rules.length}</summary>
     <p className="hint">Порядок совпадает с действующим профилем. Служебные правила защищены.</p>
@@ -204,7 +204,7 @@ function CompactRoutes({rules,root,onChange}:{rules:GraphValue[];root:GraphValue
         return <div key={index+":"+n} style={{padding:"7px 0",borderBottom:"1px solid var(--border)"}}>
           <div style={{display:"flex",alignItems:"center",gap:8}}>
             <span style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>{name} {locked&&<small> · защищено</small>}</span>
-            {locked?<span>{target||str(value.action,"—")}</span>:<select className="input" style={{width:"42%"}} aria-label={"Назначение "+name} value={target} onChange={e=>{
+            {locked?<span>{target||str(value.action,"—")}</span>:<select className="input" style={{width:"42%"}} aria-label={"Назначение "+name} disabled={pending!==null} value={target} onChange={e=>{
               const next=e.target.value;if(simple&&tags.length>1)setPending({index,tag:name,target:next});else apply(index,simple?name:undefined,next);
             }}>{withCurrent(pairs(available),target).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>}
           </div>
@@ -257,7 +257,7 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
     <p className="hint">Все действующие правила и списки из сформированного JSON. Изменения заменяют исходные значения. Windows сохраняет обязательные параметры привязки интерфейсов.</p>
     <fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
       {Array.isArray(child(["route","rules"]))&&<CompactRoutes rules={child(["route","rules"]) as GraphValue[]} root={draft} onChange={v=>setDraft(old=>replace(old,["route","rules"],v))}/>}
-      {(["route","dns"] as const).map(section=>{const current=child([section,"final"]);const available=objects(child(section==="route"?["outbounds"]:["dns","servers"])).map(x=>str(x.tag)).filter(Boolean);return typeof current==="string"?<Field key={section} label={section==="route"?"Маршрут по умолчанию":"DNS по умолчанию"}>{select(current,v=>setDraft(old=>replace(old,[section,"final"],v)),withCurrent(pairs(available),current))}</Field>:null;})}
+      {(["route","dns"] as const).map(section=>{const current=child([section,"final"]);const available=objects(child(section==="route"?["outbounds"]:["dns","servers"])).filter(x=>section==="dns"||!["dns","block"].includes(str(x.type))).map(x=>str(x.tag)).filter(Boolean);return typeof current==="string"?<Field key={section} label={section==="route"?"Маршрут по умолчанию":"DNS по умолчанию"}>{select(current,v=>setDraft(old=>replace(old,[section,"final"],v)),withCurrent(pairs(available),current))}</Field>:null;})}
       {actualSections.filter(([p])=>["route.rule_set","dns.servers"].includes(p.join("."))).map(([path,title])=><CompactResources key={path.join(".")} title={title} items={(child(path) as GraphValue[]|undefined)??[]} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
       <details><summary>Экспертные параметры · исходная структура</summary>
       {actualSections.filter(([p])=>!["route.rules","route.rule_set","dns.servers"].includes(p.join("."))).map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
