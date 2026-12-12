@@ -69,7 +69,7 @@ export async function makeGeneratorPreview(input: GeneratorRecipe, id: string|un
     ticket=crypto.randomUUID();
     tickets.set(ticket,{generated,targetId:id,expires:Date.now()+10*60*1000,priorDigest:old?.digest,migrationURL});
   }
-  return {ticket,json,catalog:generated.result.catalog??[],profiles:generated.result.profiles??[],
+  return {ticket,json,baselineJSON:generated.result.baselineJSON,catalog:generated.result.catalog??[],profiles:generated.result.profiles??[],
     nodeCount:generated.result.nodeCount??0,origin:generated.origin,compilerCommit:generated.compilerCommit,
     policy:generated.recipe.policy,archivedOverrides:generated.recipe.archivedOverrides??{},generationError:generated.result.generationError??undefined};
 }
