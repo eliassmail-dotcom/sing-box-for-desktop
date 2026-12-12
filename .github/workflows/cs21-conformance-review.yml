@@ -28,3 +28,49 @@ jobs:
         run: node --test tests/*.test.mjs
       - name: Parse dashboard TypeScript
         run: npx --yes --package=esbuild@0.25.12 esbuild overlays/dashboard/LocalGeneratorDialog.tsx --format=esm --outfile=/tmp/cs21-dashboard.js
+  windows-ui:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: desktop
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: eliassmail-dotcom/sing-box
+          ref: bf88207acf85273619c367de2d5433f6079e026f
+          path: sing-box
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.7.0'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.13.0'
+          package_json_file: desktop/package.json
+          run_install: false
+      - name: Install exact frontend dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { throw 'Install failed' }
+          pnpm -C dashboard install --frozen-lockfile
+          if ($LASTEXITCODE) { throw 'Dashboard install failed' }
+      - name: Overlay, generate, typecheck and bundle
+        run: |
+          pnpm run prepare:local-generator
+          if ($LASTEXITCODE) { throw 'Overlay failed' }
+          pnpm -C dashboard generate
+          if ($LASTEXITCODE) { throw 'Dashboard generation failed' }
+          pnpm generate
+          if ($LASTEXITCODE) { throw 'Desktop generation failed' }
+          pnpm typecheck
+          if ($LASTEXITCODE) { throw 'Typecheck failed' }
+          pnpm build
+          if ($LASTEXITCODE) { throw 'Frontend bundle failed' }
