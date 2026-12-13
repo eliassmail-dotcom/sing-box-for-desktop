@@ -135,11 +135,11 @@ function StudioEditor({policy,onChange,query,preview}:{policy:Policy;onChange:(n
 
 // Full structured editor of the accepted graph, including unknown fields.
 const graphObject=(v:GraphValue):v is {[key:string]:GraphValue}=>v!==null&&typeof v==="object"&&!Array.isArray(v);
-const secretField=(key:string)=>/password|passwd|secret|token|private.key|uuid|credential|authorization|cookie|api.key|short.id/i.test(key);
+const secretField=(key:string)=>/password|passwd|secret|token|private.key|uuid|credential|authorization|cookie|api.key|short.id|(^|[_-])key$/i.test(key);
 const graphInitial=(type:string):GraphValue=>type==="object"?{}:type==="array"?[]:type==="boolean"?false:type==="number"?0:type==="null"?null:"";
 const graphSummary=(v:GraphValue,key=""):string=>{
   if(secretField(key))return "••••••";
-  if(Array.isArray(v))return String(v.length)+" элементов";
+  if(Array.isArray(v)){if(v.some(x=>x!==null&&typeof x==="object"))return String(v.length)+" элементов";return v.slice(0,4).map(x=>graphSummary(x,key)).join(", ")+(v.length>4?" … (+"+(v.length-4)+")":"");}
   if(graphObject(v))return String(v.tag??v.type??v.action??Object.keys(v).length+" полей");
   if(typeof v==="string"){
     if(/^[a-z][a-z0-9+.-]*:\/\//i.test(v)){try{const u=new URL(v);if(u.username||u.password||u.search)return u.origin+u.pathname+" · параметры скрыты";}catch{/* not URL */}}
@@ -147,7 +147,13 @@ const graphSummary=(v:GraphValue,key=""):string=>{
   }
   return String(v);
 };
-function GraphField({name,value,onChange,level=0}:{name:string;value:GraphValue;onChange:(v:GraphValue)=>void;level?:number}){
+const graphConditionSummary=(v:GraphValue,key=""):string=>{
+  if(secretField(key))return "••••••";
+  if(!graphObject(v))return graphSummary(v,key);
+  const fields=["action","outbound","server","rule_set","domain","domain_suffix","domain_keyword","domain_regex","ip_cidr","source_ip_cidr","port","port_range","source_port","source_port_range","network","protocol","mode","invert","rules","strategy","type","format","url","detour"];
+  return fields.filter(k=>Object.hasOwn(v,k)).map(k=>k+": "+graphSummary(v[k],k)).join(" · ")||graphSummary(v,key);
+};
+function GraphField({name,value,onChange,level=0,fieldKey=name}:{name:string;value:GraphValue;onChange:(v:GraphValue)=>void;level?:number;fieldKey?:string}){
   const [open,setOpen]=useState(false),[newKey,setNewKey]=useState(""),[newType,setNewType]=useState("string"),[search,setSearch]=useState("");
   const add=()=>{
     if(Array.isArray(value))onChange([...value,graphInitial(newType)]);
@@ -158,11 +164,11 @@ function GraphField({name,value,onChange,level=0}:{name:string;value:GraphValue;
     const entries:[string,GraphValue][]=array?value.map((v,i)=>[String(i),v]):Object.entries(value);
     const filter=search.trim().toLowerCase();
     return <details open={open} onToggle={e=>setOpen(e.currentTarget.open)} style={{marginLeft:level?8:0,marginBlock:4}}>
-      <summary>{name} · {graphSummary(value)}</summary>
+      <summary>{name} · {graphConditionSummary(value,fieldKey)}</summary>
       {open&&<div style={{padding:6,maxHeight:level===0?480:undefined,overflowY:level===0?"auto":undefined}}>
         {entries.length>12&&<input className="input" placeholder="Поиск" value={search} onChange={e=>setSearch(e.target.value)}/>}
-        {entries.filter(([key,v])=>!filter||key.toLowerCase().includes(filter)||graphSummary(v,key).toLowerCase().includes(filter)||graphObject(v)&&String(v.url??v.outbound??v.server??"").toLowerCase().includes(filter)).map(([key,v])=><div key={key} style={{borderBottom:"1px solid var(--border)",paddingBlock:4}}>
-          <GraphField name={array?(graphObject(v)?String(v.tag??v.action??v.type??"№"+(Number(key)+1)):"№"+(Number(key)+1)):key} value={v} level={level+1} onChange={next=>{if(Array.isArray(value))onChange(value.map((x,i)=>i===Number(key)?next:x));else onChange({...value,[key]:next});}}/>
+        {entries.filter(([key,v])=>!filter||key.toLowerCase().includes(filter)||graphConditionSummary(v,array?fieldKey:key).toLowerCase().includes(filter)).map(([key,v])=><div key={key} style={{borderBottom:"1px solid var(--border)",paddingBlock:4}}>
+          <GraphField name={array?(graphObject(v)?String(v.tag??v.action??v.type??"№"+(Number(key)+1)):"№"+(Number(key)+1)):key} value={v} level={level+1} fieldKey={array?fieldKey:key} onChange={next=>{if(Array.isArray(value))onChange(value.map((x,i)=>i===Number(key)?next:x));else onChange({...value,[key]:next});}}/>
           <div className="row-actions">
             {Array.isArray(value)&&!filter&&<><Button disabled={Number(key)===0} onClick={()=>{const next=[...value],i=Number(key);[next[i-1],next[i]]=[next[i],next[i-1]];onChange(next);}}>↑</Button><Button disabled={Number(key)===value.length-1} onClick={()=>{const next=[...value],i=Number(key);[next[i+1],next[i]]=[next[i],next[i+1]];onChange(next);}}>↓</Button></>}
             <Button onClick={()=>{if(Array.isArray(value))onChange(value.filter((_,i)=>i!==Number(key)));else{const next={...value};delete next[key];onChange(next);}}}>Удалить</Button>
@@ -179,16 +185,24 @@ function GraphField({name,value,onChange,level=0}:{name:string;value:GraphValue;
   if(typeof value==="boolean")return <Toggle label={name} value={value} onChange={onChange}/>;
   if(value===null)return <Field label={name}><span>Null · не задано</span></Field>;
   if(typeof value==="number")return <Field label={name}><input className="input" type="number" step="any" value={value} onChange={e=>{if(e.target.value!==""&&Number.isFinite(Number(e.target.value)))onChange(Number(e.target.value));}}/></Field>;
-  return <Field label={name}><input className="input" type={secretField(name)?"password":"text"} value={value} onChange={e=>onChange(e.target.value)}/></Field>;
+  return <Field label={name}><input className="input" type={secretField(fieldKey)?"password":"text"} value={value} onChange={e=>onChange(e.target.value)}/></Field>;
 }
 const actualSections:[string[],string][]=[
   [["route","rule_set"],"Наборы правил"],[["route","rules"],"Маршрутизация"],[["dns","servers"],"DNS-серверы и группы"],[["dns","rules"],"DNS-правила"],
   [["outbounds"],"Выходы, группы, стратегии и цепочки"],[["endpoints"],"Endpoints"],[["inbounds"],"Входы и TUN"],[["http_clients"],"HTTP-клиенты"],[["route"],"Все параметры маршрутизации"],[["dns"],"Все параметры DNS"],[["experimental"],"API и кэш"],[["lx"],"Параметры LX"]
 ];
 function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onCommit:(draft:GraphValue)=>Promise<void>}){
-  const original=useMemo(()=>JSON.parse(preview.json) as GraphValue,[preview.json]);
+  const latest=useMemo(()=>JSON.parse(preview.json) as GraphValue,[preview.json]);
+  const [loadedJSON,setLoadedJSON]=useState(preview.json);
+  const original=useMemo(()=>JSON.parse(loadedJSON) as GraphValue,[loadedJSON]);
   const [draft,setDraft]=useState<GraphValue>(original),[saving,setSaving]=useState(false);
-  useEffect(()=>setDraft(original),[original]);
+  const stale=loadedJSON!==preview.json;
+  const changed=!graphEqual(original,draft);
+  useEffect(()=>{
+    if(stale&&!saving&&(!changed||graphEqual(latest,draft))){
+      setLoadedJSON(preview.json);setDraft(latest);
+    }
+  },[stale,saving,changed,latest,draft,preview.json]);
   const child=(path:string[])=>path.reduce<GraphValue|undefined>((v,k)=>v!==undefined&&graphObject(v)?v[k]:undefined,draft);
   const replace=(root:GraphValue,path:string[],value:GraphValue):GraphValue=>{
     if(!path.length)return value;
@@ -196,15 +210,15 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
     if(!graphObject(root))throw Error("INVALID_GRAPH");
     return {...root,[key]:replace(root[key]??{},rest,value)};
   };
-  const changed=!graphEqual(original,draft);
   return <details open><summary>Фактическая конфигурация</summary>
     <p className="hint">Все действующие правила и списки из сформированного JSON. Изменения заменяют исходные значения. Windows сохраняет обязательные параметры привязки интерфейсов.</p>
+    {stale&&changed&&<div role="alert" className="hint">Профиль обновился. Черновик сохранён, но применение заблокировано до перечитывания.<Button disabled={saving} onClick={()=>{setLoadedJSON(preview.json);setDraft(latest);}}>Отменить черновик и перечитать профиль</Button></div>}
     <fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
       {actualSections.map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
       <GraphField name="Все параметры, включая дополнительные" value={draft} onChange={setDraft}/>
       <div className="row-actions">
-        <Button disabled={!changed||saving} onClick={()=>{setSaving(true);void onCommit(draft).catch(showError).finally(()=>setSaving(false));}}>Проверить и сохранить настройки</Button>
-        <Button disabled={!changed||saving} onClick={()=>setDraft(original)}>Отменить изменения</Button>
+        <Button disabled={!changed||saving||stale} onClick={()=>{setSaving(true);void onCommit(draft).catch(showError).finally(()=>setSaving(false));}}>Проверить и сохранить настройки</Button>
+        <Button disabled={!changed||saving} onClick={()=>{setLoadedJSON(preview.json);setDraft(latest);}}>Отменить изменения</Button>
       </div>
     </fieldset>
   </details>;
