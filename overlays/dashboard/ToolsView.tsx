@@ -776,7 +776,15 @@ function ConnectionTraceCard() {
   return <details style={{marginTop:12}} onToggle={event=>{if (!event.currentTarget.open && running) stop();}}>
     <summary>Трассировка DNS и маршрута</summary>
     <Card>
-      <p className="hint">Разовая проверка через текущий VPN. Результат не доказывает отсутствие утечек за пределами ядра.</p>
+      <p className="hint">Выбор сервиса заполняет только URL. Проверяется текущий DNS и маршрут к веб-адресу, а не все протоколы сервиса. Результат не доказывает отсутствие утечек за пределами ядра.</p>
+      <Field label="Сервис"><select className="input" value="" disabled={running} onChange={e=>{if(e.target.value)setURL(e.target.value);}}>
+        <option value="">Выбрать веб-адрес</option>
+        <option value="https://gemini.google.com/">Gemini</option>
+        <option value="https://chatgpt.com/">ChatGPT</option>
+        <option value="https://www.youtube.com/">YouTube</option>
+        <option value="https://web.telegram.org/">Telegram (Web)</option>
+        <option value="https://www.apple.com/">Apple</option>
+      </select></Field>
       <Field label="URL"><input className="input" placeholder="https://example.com" value={url} disabled={running} onChange={e=>setURL(e.target.value)} /></Field>
       <Field label="Глубина"><select className="input" value={depth} disabled={running} onChange={e=>setDepth(Number(e.target.value) as ConnectionTestDepth)}>
         <option value={ConnectionTestDepth.DEPTH_DNS}>DNS</option>
