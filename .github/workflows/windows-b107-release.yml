@@ -11,7 +11,7 @@ concurrency:
   group: windows-xv-b110-effective-studio
   cancel-in-progress: false
 env:
-  DESKTOP_SHA: 6ba0fd23e274a678a70f202767945556a05431c3
+  DESKTOP_SHA: 9ef1fcaf0b02d2bb34a35021b29f695758a6eeb9
   CORE_PREFLIGHT_RUN: '49112178966'
   CORE_PREFLIGHT_SHA: 44c63ec2167a9fdefda0a67641ab5cddea76ed84
   CORE_TAG: v1.14.9-xv-b110-windows
