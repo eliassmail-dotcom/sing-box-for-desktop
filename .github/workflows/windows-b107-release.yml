@@ -9,7 +9,7 @@ permissions:
   actions: read
 concurrency:
   group: windows-xv-b110-effective-studio
-  cancel-in-progress: false
+  cancel-in-progress: true
 env:
   DESKTOP_SHA: 9ef1fcaf0b02d2bb34a35021b29f695758a6eeb9
   CORE_PREFLIGHT_RUN: '49112178966'
