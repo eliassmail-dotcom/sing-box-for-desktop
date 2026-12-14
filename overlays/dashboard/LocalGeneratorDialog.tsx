@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
 import { Button, Dialog, Field, Toggle } from "../components/ui";
-import { graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
+import { destinationGroups, graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
@@ -210,10 +210,33 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
     if(!graphObject(root))throw Error("INVALID_GRAPH");
     return {...root,[key]:replace(root[key]??{},rest,value)};
   };
+  const routeRulesValue=child(["route","rules"]),ruleSetsValue=child(["route","rule_set"]);
+  const routeRules=Array.isArray(routeRulesValue)?routeRulesValue:[];
+  const ruleSets=Array.isArray(ruleSetsValue)?ruleSetsValue:[];
+  const replaceItem=(path:string[],index:number,value:GraphValue)=>setDraft(old=>{
+    const current=path.reduce<GraphValue|undefined>((v,k)=>v!==undefined&&graphObject(v)?v[k]:undefined,old);
+    if(!Array.isArray(current)||index<0||index>=current.length)return old;
+    return replace(old,path,current.map((v,i)=>i===index?value:v));
+  });
   return <details open><summary>Фактическая конфигурация</summary>
     <p className="hint">Все действующие правила и списки из сформированного JSON. Изменения заменяют исходные значения. Windows сохраняет обязательные параметры привязки интерфейсов.</p>
     {stale&&changed&&<div role="alert" className="hint">Профиль обновился. Черновик сохранён, но применение заблокировано до перечитывания.<Button disabled={saving} onClick={()=>{setLoadedJSON(preview.json);setDraft(latest);}}>Отменить черновик и перечитать профиль</Button></div>}
     <fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
+      <h4>Направления трафика</h4>
+      {destinationGroups(routeRules).map(group=><details key={group.id}>
+        <summary>{group.title} · {group.target} · {group.indices.length} правил</summary>
+        {group.indices.map(index=><GraphField key={index} name={"Правило №"+(index+1)} fieldKey="rules" value={routeRules[index]} onChange={v=>replaceItem(["route","rules"],index,v)}/>)}
+        {group.ruleSets.map(tag=>{
+          const matches=ruleSets.map((v,i)=>({v,i})).filter(({v})=>graphObject(v)&&v.tag===tag);
+          return <div key={tag}><strong>Связанный набор: {tag}</strong>
+            {!matches.length&&<p role="alert">Определение не найдено</p>}
+            {matches.map(({v,i})=><GraphField key={i} name={tag} fieldKey="rule_set" value={v} onChange={next=>replaceItem(["route","rule_set"],i,next)}/>)}
+          </div>;
+        })}
+      </details>)}
+      {!routeRules.length&&<p className="hint">Правила ещё не настроены</p>}
+      {typeof child(["route","final"])==="string"&&<GraphField name="Остальной трафик" value={child(["route","final"])!} fieldKey="final" onChange={v=>setDraft(old=>replace(old,["route","final"],v))}/>}
+      <h4>Компоненты конфигурации</h4>
       {actualSections.map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
       <GraphField name="Все параметры, включая дополнительные" value={draft} onChange={setDraft}/>
       <div className="row-actions">

@@ -46,3 +46,23 @@ export function makeGraphEdits(base,draft){
   walk([],base,draft);
   return result;
 }
+
+// Read-only destination-first projection. Each ordered rule belongs to exactly
+// one group. Nested rule-set references are links, not copied rules.
+export function destinationGroups(rules){
+  const references=rule=>{
+    if(!object(rule))return [];
+    const direct=typeof rule.rule_set==="string"?[rule.rule_set]:Array.isArray(rule.rule_set)?rule.rule_set.filter(v=>typeof v==="string"):[];
+    return [...new Set([...direct,...(Array.isArray(rule.rules)?rule.rules.flatMap(references):[])])];
+  };
+  const groups=new Map();
+  for(const [index,value] of rules.entries()){
+    const rule=object(value)?value:{};
+    const target=typeof rule.outbound==="string"?rule.outbound:typeof rule.action==="string"?rule.action:"route";
+    const ruleSets=references(rule);
+    const id=JSON.stringify([target,...[...ruleSets].sort()]);
+    if(groups.has(id))groups.get(id).indices.push(index);
+    else groups.set(id,{id,title:ruleSets.length?ruleSets.join(" + "):target,target,indices:[index],ruleSets});
+  }
+  return [...groups.values()];
+}

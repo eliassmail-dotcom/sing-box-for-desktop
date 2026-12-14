@@ -159,3 +159,22 @@ test("B107 bounded refresh keeps generated work exclusive and failure isolated",
   assert.deepEqual(visited,["a","b","c","d","local","e"]);
   assert.deepEqual(results,[{id:"a",ok:true},{id:"b",ok:false},{id:"c",ok:true},{id:"d",ok:true},{id:"local",ok:true},{id:"e",ok:true}]);
 });
+
+test("destination-first graph projection preserves original rules and linked SRS",async()=>{
+  const {destinationGroups}=await import("../overlays/dashboard/effectiveGraph.mjs");
+  const rules=[
+    {action:"sniff"},
+    {rule_set:"Apple",outbound:"VPN"},
+    {type:"logical",mode:"and",rules:[{rule_set:["Gemini","Google"]},{rule_set:"Gemini"}],outbound:"Gemini Chain"},
+    {rule_set:["Apple"],outbound:"VPN"},
+    {rule_set:"Telegram",outbound:"VPN"},
+    {rule_set:"Apple",outbound:"direct"},
+  ];
+  const original=JSON.stringify(rules),groups=destinationGroups(rules);
+  assert.deepEqual(groups.map(g=>g.indices),[[0],[1,3],[2],[4],[5]]);
+  assert.deepEqual(groups[2].ruleSets,["Gemini","Google"]);
+  assert.equal(groups[2].target,"Gemini Chain");
+  assert.deepEqual(groups.flatMap(g=>g.indices).sort((a,b)=>a-b),rules.map((_,i)=>i));
+  assert.notEqual(groups[1].id,groups[4].id);
+  assert.equal(JSON.stringify(rules),original);
+});
