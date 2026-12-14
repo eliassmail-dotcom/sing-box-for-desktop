@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
 import { Button, Dialog, Field, Toggle } from "../components/ui";
-import { destinationGroups, graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
+import { destinationGroups, graphFields, graphTemplates, graphChoices, graphElementKind, graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
@@ -153,8 +153,8 @@ const graphConditionSummary=(v:GraphValue,key=""):string=>{
   const fields=["action","outbound","server","rule_set","domain","domain_suffix","domain_keyword","domain_regex","ip_cidr","source_ip_cidr","port","port_range","source_port","source_port_range","network","protocol","mode","invert","rules","strategy","type","format","url","detour"];
   return fields.filter(k=>Object.hasOwn(v,k)).map(k=>k+": "+graphSummary(v[k],k)).join(" · ")||graphSummary(v,key);
 };
-function GraphField({name,value,onChange,level=0,fieldKey=name}:{name:string;value:GraphValue;onChange:(v:GraphValue)=>void;level?:number;fieldKey?:string}){
-  const [open,setOpen]=useState(false),[newKey,setNewKey]=useState(""),[newType,setNewType]=useState("string"),[search,setSearch]=useState("");
+function GraphField({name,value,onChange,level=0,fieldKey=name,scope=fieldKey}:{name:string;value:GraphValue;onChange:(v:GraphValue)=>void;level?:number;fieldKey?:string;scope?:string}){
+  const [open,setOpen]=useState(false),[newKey,setNewKey]=useState(""),[newType,setNewType]=useState(graphElementKind(scope)),[search,setSearch]=useState("");
   const add=()=>{
     if(Array.isArray(value))onChange([...value,graphInitial(newType)]);
     else if(graphObject(value)&&newKey.trim()&&!Object.hasOwn(value,newKey)&&!["__proto__","constructor","prototype"].includes(newKey)){onChange({...value,[newKey]:graphInitial(newType)});setNewKey("");}
@@ -168,12 +168,14 @@ function GraphField({name,value,onChange,level=0,fieldKey=name}:{name:string;val
       {open&&<div style={{padding:6,maxHeight:level===0?480:undefined,overflowY:level===0?"auto":undefined}}>
         {entries.length>12&&<input className="input" placeholder="Поиск" value={search} onChange={e=>setSearch(e.target.value)}/>}
         {entries.filter(([key,v])=>!filter||key.toLowerCase().includes(filter)||graphConditionSummary(v,array?fieldKey:key).toLowerCase().includes(filter)).map(([key,v])=><div key={key} style={{borderBottom:"1px solid var(--border)",paddingBlock:4}}>
-          <GraphField name={array?(graphObject(v)?String(v.tag??v.action??v.type??"№"+(Number(key)+1)):"№"+(Number(key)+1)):key} value={v} level={level+1} fieldKey={array?fieldKey:key} onChange={next=>{if(Array.isArray(value))onChange(value.map((x,i)=>i===Number(key)?next:x));else onChange({...value,[key]:next});}}/>
+          <GraphField name={array?(graphObject(v)?String(v.tag??v.action??v.type??"№"+(Number(key)+1)):"№"+(Number(key)+1)):key} value={v} level={level+1} fieldKey={array?fieldKey:key} scope={array?scope:(scope?scope+"."+key:key)} onChange={next=>{if(Array.isArray(value))onChange(value.map((x,i)=>i===Number(key)?next:x));else onChange({...value,[key]:next});}}/>
           <div className="row-actions">
             {Array.isArray(value)&&!filter&&<><Button disabled={Number(key)===0} onClick={()=>{const next=[...value],i=Number(key);[next[i-1],next[i]]=[next[i],next[i-1]];onChange(next);}}>↑</Button><Button disabled={Number(key)===value.length-1} onClick={()=>{const next=[...value],i=Number(key);[next[i+1],next[i]]=[next[i],next[i+1]];onChange(next);}}>↓</Button></>}
             <Button onClick={()=>{if(Array.isArray(value))onChange(value.filter((_,i)=>i!==Number(key)));else{const next={...value};delete next[key];onChange(next);}}}>Удалить</Button>
           </div>
         </div>)}
+        {array?graphTemplates(scope).length>0&&<div className="row-actions" style={{flexWrap:"wrap"}}>{graphTemplates(scope).map(t=><Button key={t.title} onClick={()=>onChange([...(value as GraphValue[]),t.value])}>+ {t.title}</Button>)}</div>:
+          graphObject(value)&&<div className="row-actions" style={{flexWrap:"wrap"}}>{graphFields(scope).filter(f=>!Object.hasOwn(value,f.key)).map(f=><Button key={f.key} onClick={()=>onChange({...value,[f.key]:graphInitial(f.kind)})}>+ {f.key}</Button>)}</div>}
         <div className="row-actions" style={{flexWrap:"wrap"}}>
           {!array&&<input className="input" placeholder="Имя параметра" value={newKey} onChange={e=>setNewKey(e.target.value)}/>}
           <select className="input" value={newType} onChange={e=>setNewType(e.target.value)}>{[["string","Строка"],["number","Число"],["boolean","Да / нет"],["array","Список"],["object","Объект / правило"],["null","Null"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
@@ -185,6 +187,8 @@ function GraphField({name,value,onChange,level=0,fieldKey=name}:{name:string;val
   if(typeof value==="boolean")return <Toggle label={name} value={value} onChange={onChange}/>;
   if(value===null)return <Field label={name}><span>Null · не задано</span></Field>;
   if(typeof value==="number")return <Field label={name}><input className="input" type="number" step="any" value={value} onChange={e=>{if(e.target.value!==""&&Number.isFinite(Number(e.target.value)))onChange(Number(e.target.value));}}/></Field>;
+  const choices=graphChoices(fieldKey,scope.includes(".")?scope.slice(0,scope.lastIndexOf(".")):scope);
+  if(choices.length&&typeof value==="string")return <Field label={name}><select className="input" value={value} onChange={e=>onChange(e.target.value)}>{(choices.includes(value)?choices:[value,...choices]).map(c=><option key={c} value={c}>{c}</option>)}</select></Field>;
   return <Field label={name}><input className="input" type={secretField(fieldKey)?"password":"text"} value={value} onChange={e=>onChange(e.target.value)}/></Field>;
 }
 const actualSections:[string[],string][]=[
@@ -225,20 +229,20 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
       <h4>Направления трафика</h4>
       {destinationGroups(routeRules).map(group=><details key={group.id}>
         <summary>{group.title} · {group.target} · {group.indices.length} правил</summary>
-        {group.indices.map(index=><GraphField key={index} name={"Правило №"+(index+1)} fieldKey="rules" value={routeRules[index]} onChange={v=>replaceItem(["route","rules"],index,v)}/>)}
+        {group.indices.map(index=><GraphField key={index} name={"Правило №"+(index+1)} fieldKey="rules" scope="route.rules" value={routeRules[index]} onChange={v=>replaceItem(["route","rules"],index,v)}/>)}
         {group.ruleSets.map(tag=>{
           const matches=ruleSets.map((v,i)=>({v,i})).filter(({v})=>graphObject(v)&&v.tag===tag);
           return <div key={tag}><strong>Связанный набор: {tag}</strong>
             {!matches.length&&<p role="alert">Определение не найдено</p>}
-            {matches.map(({v,i})=><GraphField key={i} name={tag} fieldKey="rule_set" value={v} onChange={next=>replaceItem(["route","rule_set"],i,next)}/>)}
+            {matches.map(({v,i})=><GraphField key={i} name={tag} fieldKey="rule_set" scope="route.rule_set" value={v} onChange={next=>replaceItem(["route","rule_set"],i,next)}/>)}
           </div>;
         })}
       </details>)}
       {!routeRules.length&&<p className="hint">Правила ещё не настроены</p>}
       {typeof child(["route","final"])==="string"&&<GraphField name="Остальной трафик" value={child(["route","final"])!} fieldKey="final" onChange={v=>setDraft(old=>replace(old,["route","final"],v))}/>}
       <h4>Компоненты конфигурации</h4>
-      {actualSections.map(([path,title])=><GraphField key={path.join(".")} name={title} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
-      <GraphField name="Все параметры, включая дополнительные" value={draft} onChange={setDraft}/>
+      {actualSections.map(([path,title])=><GraphField key={path.join(".")} name={title} fieldKey={path.at(-1)} scope={path.join(".")} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      <GraphField name="Все параметры, включая дополнительные" scope="" value={draft} onChange={setDraft}/>
       <div className="row-actions">
         <Button disabled={!changed||saving||stale} onClick={()=>{setSaving(true);void onCommit(draft).catch(showError).finally(()=>setSaving(false));}}>Проверить и сохранить настройки</Button>
         <Button disabled={!changed||saving} onClick={()=>{setLoadedJSON(preview.json);setDraft(latest);}}>Отменить изменения</Button>

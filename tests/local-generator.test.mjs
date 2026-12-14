@@ -178,3 +178,15 @@ test("destination-first graph projection preserves original rules and linked SRS
   assert.notEqual(groups[1].id,groups[4].id);
   assert.equal(JSON.stringify(rules),original);
 });
+
+test("typed Config Studio creation does not invent routes or DNS destinations",async()=>{
+  const {graphFields,graphTemplates,graphChoices,graphElementKind}=await import("../overlays/dashboard/effectiveGraph.mjs");
+  const fields=Object.fromEntries(graphFields("route.rules").map(f=>[f.key,f.kind]));
+  assert.equal(fields.domain,"array");assert.equal(fields.ip_cidr,"array");assert.equal(fields.port,"array");assert.equal(fields.invert,"boolean");
+  assert.equal(graphTemplates("route.rules")[0].value.outbound,"");
+  assert.equal(graphTemplates("dns.rules")[0].value.server,"");
+  assert.equal(graphTemplates("route.rule_set")[0].value.format,"binary");
+  assert.ok(graphChoices("action","route.rules").includes("hijack-dns"));
+  assert.ok(!graphChoices("action","dns.rules").includes("hijack-dns"));
+  assert.equal(graphElementKind("route.rules.port"),"number");
+});
