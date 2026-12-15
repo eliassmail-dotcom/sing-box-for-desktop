@@ -112,7 +112,7 @@ export function graphFields(scope){
   let fields=[];
   if(scope.startsWith("route.rules")||scope.startsWith("dns.rules")||scope.startsWith("route.rule_set.rules")){
     fields=scope==="route.rules"?[["action","string"],["outbound","string"],...conditionFields]:scope==="dns.rules"?[["action","string"],["server","string"],["query_type","array"],["strategy","string"],["disable_cache","boolean"],...conditionFields]:conditionFields;
-  }else if(scope==="route.rule_set")fields=[["tag","string"],["type","string"],["format","string"],["url","string"],["path","string"],["http_client","string"],["update_interval","string"],["rules","array"]];
+  }else if(scope==="route.rule_set")fields=[["tag","string"],["type","string"],["format","string"],["url","string"],["path","string"],["http_client","object"],["initial_path","string"],["update_interval","string"],["rules","array"]];
   else if(["outbounds","endpoints","inbounds","dns.servers","http_clients"].includes(scope))fields=[["tag","string"],["type","string"],["server","string"],["server_port","number"],["address","array"],["detour","string"],["domain_resolver","object"],["tls","object"],["transport","object"],["outbounds","array"],["default","string"],["mode","string"],["interval","string"],["url","string"],["tolerance","number"],["jitter_weight","number"],["listen_port","number"],["mtu","number"]];
   else if(scope==="route")fields=[["rules","array"],["rule_set","array"],["final","string"],["default_domain_resolver","object"],["auto_detect_interface","boolean"],["default_http_client","string"]];
   else if(scope==="dns")fields=[["servers","array"],["rules","array"],["final","string"],["strategy","string"],["cache_capacity","number"],["independent_cache","boolean"],["reverse_mapping","boolean"]];
@@ -133,6 +133,8 @@ export function graphTemplates(scope){
   }
 }
 export function graphChoices(field,scope){
+  if(field==="type"&&scope==="route.rule_set")return ["inline","local","remote"];
+  if(field==="type"&&scope==="dns.servers")return ["https","tls","udp","tcp","quic","h3","fakeip","local"];
   if(field==="action"&&scope.startsWith("route.rules"))return ["route","route-options","reject","hijack-dns","sniff","resolve","bypass"];
   if(field==="action"&&scope.startsWith("dns.rules"))return ["route","route-options","evaluate","respond","predefined","reject"];
   if(field==="mode"&&(scope.startsWith("route.rules")||scope.startsWith("dns.rules")||scope.startsWith("route.rule_set.rules")))return ["and","or"];
@@ -141,3 +143,30 @@ export function graphChoices(field,scope){
   return [];
 }
 export function graphElementKind(scope){return ["port","source_port"].includes(scope.split(".").at(-1))?"number":"string";}
+
+export function orderedGraphKeys(object){
+  const priority=["tag","type","action","mode","format","url","path","server","server_port","outbound","protocol","network","domain","domain_suffix","domain_keyword","domain_regex","ip_cidr","port","rule_set","rules","update_interval","initial_path","http_client","invert"];
+  return [...priority.filter(k=>own(object,k)),...Object.keys(object).filter(k=>!priority.includes(k)).sort()];
+}
+export function ruleSetChangingType(value,type){
+  if(!object(value)||!["inline","local","remote"].includes(type))return value;
+  const variants=["url","initial_path","http_client","update_interval","download_detour","path","rules","format"];
+  const allowed=type==="remote"?["url","initial_path","http_client","update_interval","download_detour","format"]:type==="local"?["path","format"]:["rules"];
+  const next={...value,type};
+  for(const key of variants)if(!allowed.includes(key))delete next[key];
+  if(type==="remote"&&!own(next,"url"))next.url="";
+  if(type==="local"&&!own(next,"path"))next.path="";
+  if(type==="inline"&&!own(next,"rules"))next.rules=[];
+  return next;
+}
+export function isProcessingRule(value){return object(value)&&["sniff","hijack-dns","resolve","route-options"].includes(value.action);}
+export function graphLabel(key){
+  return ({tag:"Название",type:"Тип",action:"Действие",mode:"Выполнение условий / алгоритм",format:"Формат",url:"URL источника",path:"Путь к файлу",initial_path:"Начальный локальный файл",http_client:"HTTP-клиент",update_interval:"Интервал обновления",server:"Сервер",server_port:"Порт сервера",outbound:"Направление",outbounds:"Участники",domain:"Точные домены",domain_suffix:"Домены и поддомены",domain_keyword:"Ключевые слова",domain_regex:"Регулярные выражения",ip_cidr:"IP-адреса и подсети",port:"Порт назначения",protocol:"Прикладной протокол",network:"Сетевой протокол",rule_set:"Наборы правил",rules:"Условия",invert:"Инвертировать",jitter_weight:"Вес вариативности задержки",final:"Остальной трафик"})[key]??key;
+}
+export function graphChoiceLabel(field,value){
+  if(field==="type")return ({inline:"Встроенный",local:"Локальный файл",remote:"Удалённый источник"})[value]??value;
+  if(field==="format")return ({source:"JSON",binary:"SRS (бинарный)"})[value]??value;
+  if(field==="mode")return ({and:"Все условия (И)",or:"Любое условие (ИЛИ)"})[value]??value;
+  if(field==="action")return ({sniff:"Распознавание протокола","hijack-dns":"Перехват DNS",resolve:"Разрешение домена",route:"Маршрутизация",reject:"Блокировка","route-options":"Параметры обработки"})[value]??value;
+  return value;
+}

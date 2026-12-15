@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
 import { Button, Dialog, Field, Toggle } from "../components/ui";
-import { destinationGroups, linkedDNSIndices, graphFields, graphTemplates, graphChoices, graphElementKind, graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
+import { destinationGroups, linkedDNSIndices, orderedGraphKeys, ruleSetChangingType, isProcessingRule, graphLabel, graphChoiceLabel, graphFields, graphTemplates, graphChoices, graphElementKind, graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
@@ -153,29 +153,32 @@ const graphConditionSummary=(v:GraphValue,key=""):string=>{
   const fields=["action","outbound","server","rule_set","domain","domain_suffix","domain_keyword","domain_regex","ip_cidr","source_ip_cidr","port","port_range","source_port","source_port_range","network","protocol","mode","invert","rules","strategy","type","format","url","detour"];
   return fields.filter(k=>Object.hasOwn(v,k)).map(k=>k+": "+graphSummary(v[k],k)).join(" · ")||graphSummary(v,key);
 };
-function GraphField({name,value,onChange,level=0,fieldKey=name,scope=fieldKey}:{name:string;value:GraphValue;onChange:(v:GraphValue)=>void;level?:number;fieldKey?:string;scope?:string}){
-  const [open,setOpen]=useState(false),[newKey,setNewKey]=useState(""),[newType,setNewType]=useState(graphElementKind(scope)),[search,setSearch]=useState("");
+function GraphField({name,value,onChange,level=0,fieldKey=name,scope=fieldKey,initiallyOpen=false}:{name:string;value:GraphValue;onChange:(v:GraphValue)=>void;level?:number;fieldKey?:string;scope?:string;initiallyOpen?:boolean}){
+  const [open,setOpen]=useState(initiallyOpen),[newKey,setNewKey]=useState(""),[newType,setNewType]=useState(graphElementKind(scope)),[search,setSearch]=useState("");
   const add=()=>{
     if(Array.isArray(value))onChange([...value,graphInitial(newType)]);
     else if(graphObject(value)&&newKey.trim()&&!Object.hasOwn(value,newKey)&&!["__proto__","constructor","prototype"].includes(newKey)){onChange({...value,[newKey]:graphInitial(newType)});setNewKey("");}
   };
   if(Array.isArray(value)||graphObject(value)){
     const array=Array.isArray(value);
-    const entries:[string,GraphValue][]=array?value.map((v,i)=>[String(i),v]):Object.entries(value);
+    const shown=graphObject(value)&&scope==="route.rule_set"?{...value,type:value.type||"inline",...(value.type==="remote"&&!Object.hasOwn(value,"url")?{url:""}:{}),...(value.type==="local"&&!Object.hasOwn(value,"path")?{path:""}:{})}:value;
+    const entries:[string,GraphValue][]=array?value.map((v,i)=>[String(i),v]):graphObject(shown)?orderedGraphKeys(shown).map(key=>[key,shown[key]]):[];
+    const inlineList=array&&!["rules","servers","endpoints","inbounds","http_clients"].includes(fieldKey)&&!(scope==="route.rule_set")&&value.length<=8&&value.every(v=>v===null||typeof v==="string"||typeof v==="number"||typeof v==="boolean");
+    const expanded=inlineList||open;
     const filter=search.trim().toLowerCase();
-    return <details open={open} onToggle={e=>setOpen(e.currentTarget.open)} style={{marginLeft:level?8:0,marginBlock:4}}>
+    return <details open={expanded} onToggle={e=>{if(!inlineList)setOpen(e.currentTarget.open);}} style={{marginLeft:level?8:0,marginBlock:4}}>
       <summary>{name} · {graphConditionSummary(value,fieldKey)}</summary>
-      {open&&<div style={{padding:6,maxHeight:level===0?480:undefined,overflowY:level===0?"auto":undefined}}>
+      {expanded&&<div style={{padding:6}}>
         {entries.length>12&&<input className="input" placeholder="Поиск" value={search} onChange={e=>setSearch(e.target.value)}/>}
         {entries.filter(([key,v])=>!filter||key.toLowerCase().includes(filter)||graphConditionSummary(v,array?fieldKey:key).toLowerCase().includes(filter)).map(([key,v])=><div key={key} style={{borderBottom:"1px solid var(--border)",paddingBlock:4}}>
-          <GraphField name={array?(graphObject(v)?String(v.tag??v.action??v.type??"№"+(Number(key)+1)):"№"+(Number(key)+1)):key} value={v} level={level+1} fieldKey={array?fieldKey:key} scope={array?scope:(scope?scope+"."+key:key)} onChange={next=>{if(Array.isArray(value))onChange(value.map((x,i)=>i===Number(key)?next:x));else onChange({...value,[key]:next});}}/>
+          <GraphField name={array?(graphObject(v)?String(v.tag??graphChoiceLabel("action",String(v.action??v.type??"№"+(Number(key)+1)))):"№"+(Number(key)+1)):graphLabel(key)} value={v} level={level+1} fieldKey={array?fieldKey:key} scope={array?scope:(scope?scope+"."+key:key)} initiallyOpen={scope==="route.rules"&&key==="rules"||scope==="route.rules.rules"} onChange={next=>{if(Array.isArray(value))onChange(value.map((x,i)=>i===Number(key)?next:x));else if(scope==="route.rule_set"&&key==="type"&&typeof next==="string"){const changed=ruleSetChangingType(value,next);if(graphObject(changed)&&Object.keys(value).some(k=>!Object.hasOwn(changed,k))&&!window.confirm("Изменить тип источника? Несовместимые поля будут удалены из черновика."))return;onChange(changed);}else onChange({...value,[key]:next});}}/>
           <div className="row-actions">
             {Array.isArray(value)&&!filter&&<><Button disabled={Number(key)===0} onClick={()=>{const next=[...value],i=Number(key);[next[i-1],next[i]]=[next[i],next[i-1]];onChange(next);}}>↑</Button><Button disabled={Number(key)===value.length-1} onClick={()=>{const next=[...value],i=Number(key);[next[i+1],next[i]]=[next[i],next[i+1]];onChange(next);}}>↓</Button></>}
             <Button onClick={()=>{if(Array.isArray(value))onChange(value.filter((_,i)=>i!==Number(key)));else{const next={...value};delete next[key];onChange(next);}}}>Удалить</Button>
           </div>
         </div>)}
         {array?graphTemplates(scope).length>0&&<div className="row-actions" style={{flexWrap:"wrap"}}>{graphTemplates(scope).map(t=><Button key={t.title} onClick={()=>onChange([...(value as GraphValue[]),t.value])}>+ {t.title}</Button>)}</div>:
-          graphObject(value)&&<div className="row-actions" style={{flexWrap:"wrap"}}>{graphFields(scope).filter(f=>!Object.hasOwn(value,f.key)).map(f=><Button key={f.key} onClick={()=>onChange({...value,[f.key]:graphInitial(f.kind)})}>+ {f.key}</Button>)}</div>}
+          graphObject(value)&&<div className="row-actions" style={{flexWrap:"wrap"}}>{graphFields(scope).filter(f=>!Object.hasOwn(value,f.key)).map(f=><Button key={f.key} onClick={()=>onChange({...value,[f.key]:graphInitial(f.kind)})}>+ {graphLabel(f.key)}</Button>)}</div>}
         <div className="row-actions" style={{flexWrap:"wrap"}}>
           {!array&&<input className="input" placeholder="Имя параметра" value={newKey} onChange={e=>setNewKey(e.target.value)}/>}
           <select className="input" value={newType} onChange={e=>setNewType(e.target.value)}>{[["string","Строка"],["number","Число"],["boolean","Да / нет"],["array","Список"],["object","Объект / правило"],["null","Null"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
@@ -188,7 +191,7 @@ function GraphField({name,value,onChange,level=0,fieldKey=name,scope=fieldKey}:{
   if(value===null)return <Field label={name}><span>Null · не задано</span></Field>;
   if(typeof value==="number")return <Field label={name}><input className="input" type="number" step="any" value={value} onChange={e=>{if(e.target.value!==""&&Number.isFinite(Number(e.target.value)))onChange(Number(e.target.value));}}/></Field>;
   const choices=graphChoices(fieldKey,scope.includes(".")?scope.slice(0,scope.lastIndexOf(".")):scope);
-  if(choices.length&&typeof value==="string")return <Field label={name}><select className="input" value={value} onChange={e=>onChange(e.target.value)}>{(choices.includes(value)?choices:[value,...choices]).map(c=><option key={c} value={c}>{c}</option>)}</select></Field>;
+  if(choices.length&&typeof value==="string")return <Field label={name}><select className="input" value={value} onChange={e=>onChange(e.target.value)}>{(choices.includes(value)?choices:[value,...choices]).map(c=><option key={c} value={c}>{graphChoiceLabel(fieldKey,c)}</option>)}</select></Field>;
   return <Field label={name}><input className="input" type={secretField(fieldKey)?"password":"text"} value={value} onChange={e=>onChange(e.target.value)}/></Field>;
 }
 const actualSections:[string[],string][]=[
@@ -223,14 +226,15 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
     if(!Array.isArray(current)||index<0||index>=current.length)return old;
     return replace(old,path,current.map((v,i)=>i===index?value:v));
   });
-  return <details open><summary>Фактическая конфигурация</summary>
+  return <details open><summary>Настройки профиля</summary>
     <p className="hint">Все действующие правила и списки из сформированного JSON. Изменения заменяют исходные значения. Windows сохраняет обязательные параметры привязки интерфейсов.</p>
     {stale&&changed&&<div role="alert" className="hint">Профиль обновился. Черновик сохранён, но применение заблокировано до перечитывания.<Button disabled={saving} onClick={()=>{setLoadedJSON(preview.json);setDraft(latest);}}>Отменить черновик и перечитать профиль</Button></div>}
     <fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
+      <details><summary>Маршрутизация</summary>
       <h4>Направления трафика</h4>
-      {destinationGroups(routeRules).map(group=><details key={group.id}>
+      {destinationGroups(routeRules).filter(group=>!group.indices.every(index=>isProcessingRule(routeRules[index]))).map(group=><details key={group.id}>
         <summary>{group.title} · {group.target} · {group.indices.length} правил</summary>
-        {group.indices.map(index=><GraphField key={index} name={"Правило №"+(index+1)} fieldKey="rules" scope="route.rules" value={routeRules[index]} onChange={v=>replaceItem(["route","rules"],index,v)}/>)}
+        {group.indices.map(index=><GraphField key={index} name={"Правило №"+(index+1)} fieldKey="rules" scope="route.rules" initiallyOpen={group.indices.length===1} value={routeRules[index]} onChange={v=>replaceItem(["route","rules"],index,v)}/>)}
         {linkedDNSIndices(group,dnsRules).length>0&&<div><strong>Связанные DNS-правила</strong>
           {linkedDNSIndices(group,dnsRules).map(index=><GraphField key={index} name={"DNS №"+(index+1)} fieldKey="rules" scope="dns.rules" value={dnsRules[index]} onChange={v=>replaceItem(["dns","rules"],index,v)}/>)}
         </div>}
@@ -244,9 +248,15 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
       </details>)}
       {!routeRules.length&&<p className="hint">Правила ещё не настроены</p>}
       {typeof child(["route","final"])==="string"&&<GraphField name="Остальной трафик" value={child(["route","final"])!} fieldKey="final" onChange={v=>setDraft(old=>replace(old,["route","final"],v))}/>}
-      <h4>Компоненты конфигурации</h4>
-      {actualSections.map(([path,title])=><GraphField key={path.join(".")} name={title} fieldKey={path.at(-1)} scope={path.join(".")} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
-      <GraphField name="Все параметры, включая дополнительные" scope="" value={draft} onChange={setDraft}/>
+      <h4>Обработка трафика</h4>
+      {routeRules.map((rule,index)=>isProcessingRule(rule)&&<GraphField key={index} name={graphChoiceLabel("action",String(graphObject(rule)?rule.action:""))} fieldKey="rules" scope="route.rules" value={rule} onChange={v=>replaceItem(["route","rules"],index,v)}/>)}
+      {actualSections.filter(([path])=>path[0]==="route"&&path.at(-1)!=="rule_set").map(([path,title])=><GraphField key={path.join(".")} name={title} fieldKey={path.at(-1)} scope={path.join(".")} value={child(path)??(path.at(-1)==="rules"?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      </details>
+      <details><summary>DNS</summary>
+      {actualSections.filter(([path])=>path[0]==="dns").map(([path,title])=><GraphField key={path.join(".")} name={title} fieldKey={path.at(-1)} scope={path.join(".")} value={child(path)??(path.length===2?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      </details>
+      {actualSections.filter(([path])=>path[0]!=="dns"&&(path[0]!=="route"||path.at(-1)==="rule_set")).map(([path,title])=><GraphField key={path.join(".")} name={title} fieldKey={path.at(-1)} scope={path.join(".")} value={child(path)??(["rules","rule_set","servers","outbounds","endpoints","inbounds","http_clients"].includes(path.at(-1)??"")?[]:{})} onChange={v=>setDraft(old=>replace(old,path,v))}/>)}
+      <GraphField name="Экспертный редактор — все поля" scope="" value={draft} onChange={setDraft}/>
       <div className="row-actions">
         <Button disabled={!changed||saving||stale} onClick={()=>{setSaving(true);void onCommit(draft).catch(showError).finally(()=>setSaving(false));}}>Проверить и сохранить настройки</Button>
         <Button disabled={!changed||saving} onClick={()=>{setLoadedJSON(preview.json);setDraft(latest);}}>Отменить изменения</Button>

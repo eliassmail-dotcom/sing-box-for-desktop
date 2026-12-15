@@ -11,3 +11,8 @@ export function graphElementKind(scope:string):string;
 
 export function serviceTitle(rule:GraphValue):string|null;
 export function linkedDNSIndices(group:DestinationGroup,rules:GraphValue[]):number[];
+export function orderedGraphKeys(object:Record<string,GraphValue>):string[];
+export function ruleSetChangingType(value:GraphValue,type:string):GraphValue;
+export function isProcessingRule(value:GraphValue):boolean;
+export function graphLabel(key:string):string;
+export function graphChoiceLabel(field:string,value:string):string;

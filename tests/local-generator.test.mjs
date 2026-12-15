@@ -203,3 +203,15 @@ test("service projection links actual domain/SRS and DNS rules without modifying
   assert.equal(JSON.stringify(route),original);
   assert.ok(graphFields("outbounds").some(f=>f.key==="jitter_weight"&&f.kind==="number"));
 });
+
+test("B113 rule-set source type is a choice and conversion preserves unknown fields",async()=>{
+ const {graphChoices,ruleSetChangingType,orderedGraphKeys,isProcessingRule}=await import("../overlays/dashboard/effectiveGraph.mjs");
+ assert.deepEqual(graphChoices("type","route.rule_set"),["inline","local","remote"]);
+ const old={tag:"Apple",type:"local",path:"/tmp/apple.srs",format:"binary",future_option:true};
+ const next=ruleSetChangingType(old,"remote");
+ assert.deepEqual(next,{tag:"Apple",type:"remote",format:"binary",url:"",future_option:true});
+ assert.deepEqual(orderedGraphKeys(next).slice(0,3),["tag","type","format"]);
+ assert.equal(old.path,"/tmp/apple.srs");
+ assert.ok(isProcessingRule({action:"hijack-dns"}));
+ assert.ok(!isProcessingRule({action:"route",outbound:"VPN"}));
+});
