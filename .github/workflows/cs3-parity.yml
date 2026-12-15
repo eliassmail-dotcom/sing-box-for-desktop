@@ -1,0 +1,23 @@
+name: CS3 Windows portable compiler parity
+on:
+  push:
+    branches: [feature/cs3-configuration-first]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: eliassmail-dotcom/sing-box-for-apple
+          ref: 35b0fa350018d9d4de65a54710adad4f1d01689b
+          path: apple-reference
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/cs3-parity.test.mjs
+      - run: node --test apple-reference/scripts/test_cs3.mjs

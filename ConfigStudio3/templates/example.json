@@ -1,0 +1,56 @@
+{
+  "version": 3,
+  "sources": [
+    {
+      "id": "provider"
+    }
+  ],
+  "bindings": [
+    {
+      "id": "base",
+      "sourceId": "provider",
+      "tagPrefix": "node-",
+      "where": [
+        {
+          "field": "name",
+          "op": "notContains",
+          "value": "White"
+        }
+      ],
+      "required": true
+    }
+  ],
+  "graph": {
+    "inbounds": [],
+    "outbounds": [
+      {
+        "type": "direct",
+        "tag": "direct"
+      },
+      {
+        "type": "selector",
+        "tag": "choice",
+        "outbounds": [
+          {
+            "$cs3Binding": "base",
+            "emit": "tags"
+          }
+        ]
+      },
+      {
+        "$cs3Binding": "base",
+        "emit": "nodes"
+      }
+    ],
+    "endpoints": [],
+    "dns": {
+      "servers": [],
+      "rules": []
+    },
+    "route": {
+      "rules": [],
+      "rule_set": [],
+      "final": "choice"
+    }
+  }
+}
