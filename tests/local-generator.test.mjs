@@ -190,3 +190,16 @@ test("typed Config Studio creation does not invent routes or DNS destinations",a
   assert.ok(!graphChoices("action","dns.rules").includes("hijack-dns"));
   assert.equal(graphElementKind("route.rules.port"),"number");
 });
+
+test("service projection links actual domain/SRS and DNS rules without modifying routing",async()=>{
+  const {destinationGroups,linkedDNSIndices,serviceTitle,graphFields}=await import("../overlays/dashboard/effectiveGraph.mjs");
+  const route=[{domain_suffix:["apple.com"],outbound:"VPN"},{rule_set:["apple-domains"],outbound:"VPN"},{domain:["gemini.google.com"],outbound:"VPN"},{domain:["not-apple.com"],outbound:"VPN"}];
+  const original=JSON.stringify(route),groups=destinationGroups(route);
+  assert.deepEqual(groups.map(g=>g.indices),[[0,1],[2],[3]]);
+  assert.deepEqual(groups.map(g=>g.title),["Apple","Gemini","VPN"]);
+  assert.deepEqual(groups[0].ruleSets,["apple-domains"]);
+  assert.deepEqual(linkedDNSIndices(groups[0],[{rule_set:"apple-domains",server:"dns-1"},{domain_suffix:["telegram.org"],server:"dns-2"},{domain:["icloud.com"],server:"dns-3"}]),[0,2]);
+  assert.equal(serviceTitle({domain:["not-apple.com"]}),null);
+  assert.equal(JSON.stringify(route),original);
+  assert.ok(graphFields("outbounds").some(f=>f.key==="jitter_weight"&&f.kind==="number"));
+});

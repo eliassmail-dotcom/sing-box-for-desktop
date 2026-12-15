@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DesktopHost, DesktopProfile, DesktopGeneratorRecipe, DesktopGeneratorPreview } from "../app/desktop";
 import { showError } from "../app/errorStore";
 import { Button, Dialog, Field, Toggle } from "../components/ui";
-import { destinationGroups, graphFields, graphTemplates, graphChoices, graphElementKind, graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
+import { destinationGroups, linkedDNSIndices, graphFields, graphTemplates, graphChoices, graphElementKind, graphEqual, makeGraphEdits, type GraphValue } from "../lib/effectiveGraph.mjs";
 
 type Rule={id:string;field:string;match:string;action:string;value:string;exclusionScope?:string};
 type Manual={enabled?:boolean;white?:boolean;russia?:boolean;gemini?:boolean;labels?:string[];excludedLabels?:string[];priority?:number};
@@ -217,6 +217,7 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
   const routeRulesValue=child(["route","rules"]),ruleSetsValue=child(["route","rule_set"]);
   const routeRules=Array.isArray(routeRulesValue)?routeRulesValue:[];
   const ruleSets=Array.isArray(ruleSetsValue)?ruleSetsValue:[];
+  const dnsRulesValue=child(["dns","rules"]),dnsRules=Array.isArray(dnsRulesValue)?dnsRulesValue:[];
   const replaceItem=(path:string[],index:number,value:GraphValue)=>setDraft(old=>{
     const current=path.reduce<GraphValue|undefined>((v,k)=>v!==undefined&&graphObject(v)?v[k]:undefined,old);
     if(!Array.isArray(current)||index<0||index>=current.length)return old;
@@ -230,6 +231,9 @@ function EffectiveStudio({preview,onCommit}:{preview:DesktopGeneratorPreview;onC
       {destinationGroups(routeRules).map(group=><details key={group.id}>
         <summary>{group.title} · {group.target} · {group.indices.length} правил</summary>
         {group.indices.map(index=><GraphField key={index} name={"Правило №"+(index+1)} fieldKey="rules" scope="route.rules" value={routeRules[index]} onChange={v=>replaceItem(["route","rules"],index,v)}/>)}
+        {linkedDNSIndices(group,dnsRules).length>0&&<div><strong>Связанные DNS-правила</strong>
+          {linkedDNSIndices(group,dnsRules).map(index=><GraphField key={index} name={"DNS №"+(index+1)} fieldKey="rules" scope="dns.rules" value={dnsRules[index]} onChange={v=>replaceItem(["dns","rules"],index,v)}/>)}
+        </div>}
         {group.ruleSets.map(tag=>{
           const matches=ruleSets.map((v,i)=>({v,i})).filter(({v})=>graphObject(v)&&v.tag===tag);
           return <div key={tag}><strong>Связанный набор: {tag}</strong>

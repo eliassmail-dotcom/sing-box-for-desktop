@@ -8,3 +8,6 @@ export function graphFields(scope:string):{key:string;kind:string}[];
 export function graphTemplates(scope:string):{title:string;value:GraphValue}[];
 export function graphChoices(field:string,scope:string):string[];
 export function graphElementKind(scope:string):string;
+
+export function serviceTitle(rule:GraphValue):string|null;
+export function linkedDNSIndices(group:DestinationGroup,rules:GraphValue[]):number[];

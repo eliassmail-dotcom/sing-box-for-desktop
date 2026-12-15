@@ -49,20 +49,60 @@ export function makeGraphEdits(base,draft){
 
 // Read-only destination-first projection. Each ordered rule belongs to exactly
 // one group. Nested rule-set references are links, not copied rules.
-export function destinationGroups(rules){
-  const references=rule=>{
-    if(!object(rule))return [];
-    const direct=typeof rule.rule_set==="string"?[rule.rule_set]:Array.isArray(rule.rule_set)?rule.rule_set.filter(v=>typeof v==="string"):[];
-    return [...new Set([...direct,...(Array.isArray(rule.rules)?rule.rules.flatMap(references):[])])];
+function ruleReferences(rule){
+  if(!object(rule))return [];
+  const direct=typeof rule.rule_set==="string"?[rule.rule_set]:Array.isArray(rule.rule_set)?rule.rule_set.filter(v=>typeof v==="string"):[];
+  return [...new Set([...direct,...(Array.isArray(rule.rules)?rule.rules.flatMap(ruleReferences):[])])];
+}
+const serviceMappings=[
+  ["Apple",["apple","icloud"],["apple.com","icloud.com","icloud-content.com","apple-dns.net","mzstatic.com","me.com"]],
+  ["Telegram",["telegram"],["telegram.org","t.me","telegram.me","telegra.ph","telegram.dog"]],
+  ["Gemini",["gemini","googleai"],["gemini.google.com","aistudio.google.com","ai.google.dev","generativelanguage.googleapis.com","makersuite.google.com","notebooklm.google","notebooklm.google.com","bard.google.com"]],
+  ["YouTube",["youtube"],["youtube.com","youtu.be","googlevideo.com","ytimg.com","youtubei.googleapis.com"]],
+  ["Google",["google"],["google.com","googleapis.com","gstatic.com","googleusercontent.com","google.dev"]],
+  ["Tailscale",["tailscale"],["tailscale.com","ts.net"]],
+  ["OpenAI",["openai"],["openai.com","chatgpt.com","oaistatic.com","oaiusercontent.com"]],
+  ["Россия",["russia","ru"],[]],["LocalDev",["localdev","localdevvpn"],[]]
+];
+export function serviceTitle(rule){
+  if(!object(rule))return null;
+  const names=new Set();
+  for(const raw of ruleReferences(rule)){
+    const tokens=new Set(raw.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+    for(const [name,tags] of serviceMappings)if(tags.some(t=>tokens.has(t)))names.add(name);
+  }
+  const values=(node,key)=>typeof node[key]==="string"?[node[key]]:Array.isArray(node[key])?node[key].filter(v=>typeof v==="string"):[];
+  const visit=node=>{
+    if(!object(node))return;
+    for(const raw of [...values(node,"domain"),...values(node,"domain_suffix")]){
+      const host=raw.toLowerCase().replace(/^\.+|\.+$/g,"");
+      let best=null, length=0;
+      for(const [name,,suffixes] of serviceMappings)for(const suffix of suffixes)if((host===suffix||host.endsWith("."+suffix))&&suffix.length>length){best=name;length=suffix.length;}
+      if(best)names.add(best);
+    }
+    if(Array.isArray(node.rules))node.rules.forEach(visit);
   };
+  visit(rule);
+  const targets=[rule.outbound,rule.server].filter(v=>typeof v==="string").map(v=>v.toLowerCase());
+  if(targets.some(t=>["corporate-vpn","corp-dns-online","corp-dns-dynamic"].includes(t)))names.add("Corp 1");
+  if(targets.includes("cd-vpn"))names.add("Corp 2");
+  if(targets.some(t=>["tailscale","tailscale-dns"].includes(t)))names.add("Tailscale");
+  return names.size?[...names].sort().join(" + "):null;
+}
+export function linkedDNSIndices(group,rules){
+  const tags=new Set(group.ruleSets);
+  return rules.flatMap((rule,index)=>ruleReferences(rule).some(t=>tags.has(t))||serviceTitle(rule)===group.title?[index]:[]);
+}
+export function destinationGroups(rules){
   const groups=new Map();
   for(const [index,value] of rules.entries()){
     const rule=object(value)?value:{};
     const target=typeof rule.outbound==="string"?rule.outbound:typeof rule.action==="string"?rule.action:"route";
-    const ruleSets=references(rule);
-    const id=JSON.stringify([target,...[...ruleSets].sort()]);
-    if(groups.has(id))groups.get(id).indices.push(index);
-    else groups.set(id,{id,title:ruleSets.length?ruleSets.join(" + "):target,target,indices:[index],ruleSets});
+    const ruleSets=ruleReferences(rule),service=serviceTitle(rule);
+    const id=JSON.stringify(service?["service",target,service]:["raw",target,...[...ruleSets].sort()]);
+    if(groups.has(id)){
+      const group=groups.get(id);group.indices.push(index);group.ruleSets=[...new Set([...group.ruleSets,...ruleSets])];
+    }else groups.set(id,{id,title:service??(ruleSets.length?ruleSets.join(" + "):target),target,indices:[index],ruleSets});
   }
   return [...groups.values()];
 }
@@ -73,7 +113,7 @@ export function graphFields(scope){
   if(scope.startsWith("route.rules")||scope.startsWith("dns.rules")||scope.startsWith("route.rule_set.rules")){
     fields=scope==="route.rules"?[["action","string"],["outbound","string"],...conditionFields]:scope==="dns.rules"?[["action","string"],["server","string"],["query_type","array"],["strategy","string"],["disable_cache","boolean"],...conditionFields]:conditionFields;
   }else if(scope==="route.rule_set")fields=[["tag","string"],["type","string"],["format","string"],["url","string"],["path","string"],["http_client","string"],["update_interval","string"],["rules","array"]];
-  else if(["outbounds","endpoints","inbounds","dns.servers","http_clients"].includes(scope))fields=[["tag","string"],["type","string"],["server","string"],["server_port","number"],["address","array"],["detour","string"],["domain_resolver","object"],["tls","object"],["transport","object"],["outbounds","array"],["default","string"],["mode","string"],["interval","string"],["url","string"],["tolerance","number"],["listen_port","number"],["mtu","number"]];
+  else if(["outbounds","endpoints","inbounds","dns.servers","http_clients"].includes(scope))fields=[["tag","string"],["type","string"],["server","string"],["server_port","number"],["address","array"],["detour","string"],["domain_resolver","object"],["tls","object"],["transport","object"],["outbounds","array"],["default","string"],["mode","string"],["interval","string"],["url","string"],["tolerance","number"],["jitter_weight","number"],["listen_port","number"],["mtu","number"]];
   else if(scope==="route")fields=[["rules","array"],["rule_set","array"],["final","string"],["default_domain_resolver","object"],["auto_detect_interface","boolean"],["default_http_client","string"]];
   else if(scope==="dns")fields=[["servers","array"],["rules","array"],["final","string"],["strategy","string"],["cache_capacity","number"],["independent_cache","boolean"],["reverse_mapping","boolean"]];
   return fields.map(([key,kind])=>({key,kind}));
