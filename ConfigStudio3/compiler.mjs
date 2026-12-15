@@ -40,6 +40,7 @@ function validateConditions(conditions) {
 }
 export function compileDocument(document, snapshots={}) {
   const d=copy(document);
+  if(!object(snapshots))fail('SNAPSHOTS');
   if(d.version!==3||!object(d.graph)||!Array.isArray(d.sources)||!Array.isArray(d.bindings)||d.sources.length>64||d.bindings.length>256) fail('DOCUMENT');
   const sources=new Set();
   for(const s of d.sources){
@@ -50,7 +51,7 @@ export function compileDocument(document, snapshots={}) {
   for(const b of d.bindings){
     if(!object(b)||!id(b.id)||resolved.has(b.id)||!sources.has(b.sourceId)||
        typeof b.tagPrefix!=='string'||b.tagPrefix.length>120||!Array.isArray(b.where)||b.where.length>32||
-       !object(b.set??{})||own(b.set??{},'tag')) fail('BINDING');
+       !object(b.set??{})||own(b.set??{},'tag')||b.required!==undefined&&typeof b.required!=='boolean') fail('BINDING');
     validateConditions(b.where);
     if(!sourceRows.has(b.sourceId)){
       if(!own(snapshots,b.sourceId)||!Array.isArray(snapshots[b.sourceId])||snapshots[b.sourceId].length>4096) fail('SNAPSHOT');
@@ -66,13 +67,15 @@ export function compileDocument(document, snapshots={}) {
     const nodes=selected.map(row=>({...row.node,...copy(b.set??{}),tag:b.tagPrefix+row.id}));
     resolved.set(b.id,{nodes,tags:nodes.map(n=>n.tag),domains:[...new Set(nodes.map(n=>n.server).filter(s=>typeof s==='string'&&s.length>0&&/[a-z]/i.test(s)&&!s.includes(':')))]});
   }
+  const expansionBudget={n:0};
   function expand(v) {
+    if(++expansionBudget.n>300000)fail('EXPANSION_SIZE');
     if(Array.isArray(v)){
       const out=[];
       for(const x of v){
         if(marker(x)){
           if(Object.keys(x).length!==2||!['nodes','tags','domains'].includes(x.emit)||!resolved.has(x.$cs3Binding)) fail('MARKER');
-          out.push(...copy(resolved.get(x.$cs3Binding)[x.emit]));
+          out.push(...copy(resolved.get(x.$cs3Binding)[x.emit],0,expansionBudget));
         } else out.push(expand(x));
         if(out.length>8192) fail('EXPANSION_SIZE');
       }
@@ -134,8 +137,9 @@ export function compileDocument(document, snapshots={}) {
 // A refresh/commit caller receives a candidate only after core validation. No writes or fallback to a hidden graph.
 export async function prepareCandidate(document,snapshots,validateCore) {
   if(typeof validateCore!=='function')fail('CORE_VALIDATOR');
-  const candidate=compileDocument(document,snapshots);
+  const acceptedDocument=copy(document);
+  const candidate=compileDocument(acceptedDocument,snapshots);
   const json=JSON.stringify(candidate,null,2)+'\n';
   if(await validateCore(json)!==true)fail('CORE_REJECTED');
-  return {document:copy(document),json};
+  return {document:acceptedDocument,json};
 }
