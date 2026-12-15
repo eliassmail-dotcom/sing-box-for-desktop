@@ -138,7 +138,7 @@ export function graphChoices(field,scope){
   if(field==="action"&&scope.startsWith("route.rules"))return ["route","route-options","reject","hijack-dns","sniff","resolve","bypass"];
   if(field==="action"&&scope.startsWith("dns.rules"))return ["route","route-options","evaluate","respond","predefined","reject"];
   if(field==="mode"&&(scope.startsWith("route.rules")||scope.startsWith("dns.rules")||scope.startsWith("route.rule_set.rules")))return ["and","or"];
-  if(field==="format"&&scope==="route.rule_set")return ["source","binary"];
+  if(field==="format"&&scope==="route.rule_set")return ["","source","binary"];
   if(field==="strategy"&&scope.startsWith("dns"))return ["prefer_ipv4","prefer_ipv6","ipv4_only","ipv6_only"];
   return [];
 }
@@ -165,7 +165,7 @@ export function graphLabel(key){
 }
 export function graphChoiceLabel(field,value){
   if(field==="type")return ({inline:"Встроенный",local:"Локальный файл",remote:"Удалённый источник"})[value]??value;
-  if(field==="format")return ({source:"JSON",binary:"SRS (бинарный)"})[value]??value;
+  if(field==="format")return ({"":"Автоматически",source:"JSON",binary:"SRS (бинарный)"})[value]??value;
   if(field==="mode")return ({and:"Все условия (И)",or:"Любое условие (ИЛИ)"})[value]??value;
   if(field==="action")return ({sniff:"Распознавание протокола","hijack-dns":"Перехват DNS",resolve:"Разрешение домена",route:"Маршрутизация",reject:"Блокировка","route-options":"Параметры обработки"})[value]??value;
   return value;
