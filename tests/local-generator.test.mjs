@@ -18,7 +18,7 @@ function reference(raw,recipe,mode="generate"){
   return result;
 }
 test("exact Apple Config Studio 2.0 compiler pin",()=>{
-  assert.equal(appleCompilerCommit,"b104e8e3a31c17f6fe77d290f9e0fa568af38b2a");
+  assert.equal(appleCompilerCommit,"b7d93a26328da273428527b4eb941c9c75fe7ffe");
   if(process.env.APPLE_COMPILER_PATH){
     const swift=readFileSync(process.env.APPLE_COMPILER_PATH,"utf8").replace(/\r\n/g,"\n");
     const bytes=Buffer.from(swift,"utf8");
@@ -44,6 +44,28 @@ test("Windows compiler parity and graph",()=>{
 test("preview and inspect use identical classification policy",()=>{
   const recipe=normalizeRecipe(make({}, {criteria:{},filters:[],overrides:{}}));
   for(const mode of ["preview","inspect"])assert.deepEqual(compileLocalProfile(raw,recipe,mode),reference(raw,recipe,mode));
+});
+test("Claude preset cmode parity, graph and fail-closed",()=>{
+  const variablesClaude={...variables,CLAUDE_NODES:"Gemini"};
+  const makeClaude=(query={})=>({sourceKind:"paste",source:raw,variables:variablesClaude,query,policy:{}});
+  for(const query of [{cmode:"true"},{cmode:"true",ruchain:"true"},{gmode:"true",cmode:"true"}]){
+    const recipe=normalizeRecipe(makeClaude(query));
+    const actual=compileLocalProfile(raw,recipe);
+    assert.deepEqual(actual,reference(raw,recipe),JSON.stringify(query));
+    assert.equal(actual.ok,true,JSON.stringify(query));
+  }
+  const graph=JSON.parse(compileLocalProfile(raw,normalizeRecipe(makeClaude({cmode:"true"}))).json);
+  const claude=graph.outbounds.find(o=>o.tag==="Claude");
+  assert.ok(claude&&claude.type==="selector"&&claude.default==="Claude • Авто");
+  assert.ok(graph.outbounds.some(o=>o.tag==="Claude R 🔗 Gemini Base"&&o.detour==="Россия • Мост"));
+  assert.ok(graph.outbounds.some(o=>o.tag==="Claude S 🔗 Gemini Base"&&o.detour==="Стратегия"));
+  assert.ok(graph.route.rules.some(r=>r.domain_suffix?.includes("claude.ai")&&r.outbound==="Claude"));
+  assert.ok(graph.route.rule_set.some(s=>s.tag==="anthropic-domains"));
+  assert.equal(graph.experimental.clash_api.default_mode,"Rule");
+  const bad=normalizeRecipe({...makeClaude({cmode:"true"}),variables:{...variablesClaude,CLAUDE_NODES:"Франция"}});
+  assert.throws(()=>compileLocalProfile(raw,bad),/NO_CLAUDE_NODES_MATCHED/);
+  const empty=normalizeRecipe({...makeClaude({cmode:"true"}),variables:{...variablesClaude,CLAUDE_NODES:""}});
+  assert.throws(()=>compileLocalProfile(raw,empty),/CLAUDE_NODES_NOT_CONFIGURED/);
 });
 test("local platform, no cloud URL, no downgrade",async()=>{
   assert.equal(normalizeRecipe(make({platform:"ios",localdev:"true"})).query.platform,"windows");
