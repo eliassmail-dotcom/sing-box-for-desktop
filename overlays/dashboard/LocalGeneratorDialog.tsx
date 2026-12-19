@@ -18,6 +18,17 @@ const routing=[["white","Белые списки"],["ruchain","Цепочки ч
 const transport=[["ip_race","IP Race"],["direct_frag","Direct Fragment"],["hybrid_check","Hybrid Check"],["sniff_guard","Sniff Guard"],["dedup","Дедупликация"],["fallback","Резервирование провайдера"],["no_xhttp","Исключить XHTTP"],["int","Прерывать соединения при переключении"]];
 const select=(value:string,onChange:(v:string)=>void,items:string[][],disabled=false)=><select className="input" value={value} disabled={disabled} onChange={e=>onChange(e.target.value)}>{items.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select>;
 const formatVariables=(variables:Record<string,string>)=>Object.entries(variables).map(([k,v])=>k+"="+v).join("\n");
+// SVC-001 UX: raw generator error codes are a machine contract; users get an
+// actionable description instead of the code alone (parity with iOS).
+const friendlyGenerationError=(raw:string):string=>{
+  const messages:Record<string,string>={
+    NO_CLAUDE_NODES_MATCHED:"Claude: среди узлов подписки нет совпадений с фильтром CLAUDE_NODES. Задайте фрагменты имён нужных узлов (например: Чехия) в переменных генератора или включите узлы в категории Claude.",
+    CLAUDE_NODES_NOT_CONFIGURED:"Claude: не задан фильтр узлов CLAUDE_NODES. Укажите фрагменты имён узлов для пула Claude в переменных генератора.",
+    CLAUDE_RESERVED_TAG_COLLISION:"Claude: имя одного из узлов подписки конфликтует с зарезервированным тегом группы Claude. Переименуйте или исключите этот узел.",
+  };
+  for(const code of Object.keys(messages))if(raw.endsWith(code))return messages[code]!;
+  return raw;
+};
 function parseVariables(text:string):Record<string,string>{
   const values:Record<string,string>={};
   for(const raw of text.split(/\r?\n/)){
@@ -449,7 +460,7 @@ export function LocalGeneratorDialog({host,profile,onClose}:{host:DesktopHost;pr
         </button>)}</div>
         {Object.keys(recipe.archivedOverrides??{}).length>0&&<p>Архив ручных назначений: {Object.keys(recipe.archivedOverrides??{}).length}. Возврат только при однозначном совпадении узла.</p>}
         <Button onClick={()=>changeRecipe({policy:{...policy,overrides:{}},archivedOverrides:{}})}>Сбросить ручные назначения</Button>
-        {catalog.generationError&&<p>{catalog.generationError}</p>}
+        {catalog.generationError&&<p>{friendlyGenerationError(catalog.generationError)}</p>}
         {selected&&<div>
           <strong>{String(selected.displayName??selected.name)}</strong>
           <p>{String(selected.protocol??"")} · {String(selected.transport??"")} · {String(selected.security??"")} · {String(selected.server??"")}:{String(selected.port??"")} · {String(selected.catalogFallbackRole??selected.fallbackRole??"")}</p>
