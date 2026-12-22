@@ -45,6 +45,11 @@ jobs:
     needs: verify-core
     env:
       CORE_SHA: ${{ needs.verify-core.outputs.core_sha }}
+      SOURCE_DATE_EPOCH: '1797953137'
+      TZ: UTC
+      LANG: C
+      LC_ALL: C
+      GOTOOLCHAIN: go1.27.5
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -237,7 +242,13 @@ jobs:
             go run ./cmd/internal/build_boxdd -target=windows/amd64 "-output=$reproduced"
             if ($LASTEXITCODE) { throw 'Reproduction build failed' }
           } finally { Pop-Location }
-          if ((Get-FileHash $reproduced -Algorithm SHA256).Hash -ne $canonicalHash) { throw 'Independent core build differs from packaged unsigned baseline' }
+          $reproducedHash = (Get-FileHash $reproduced -Algorithm SHA256).Hash
+          Write-Output "Staged unsigned hash: $canonicalHash; independently reproduced: $reproducedHash"
+          if ($reproducedHash -ne $canonicalHash) {
+            go version -m $staged
+            go version -m $reproduced
+            throw 'Independent core build differs from packaged unsigned baseline'
+          }
           if ($canonicalHash -eq $signedHash) { throw 'Daemon was not signed' }
           $rootCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $env:RUNNER_TEMP 'xv-signing.cer'))
           if ($rootCert.Thumbprint -ne $env:XV_SIGNING_THUMBPRINT) { throw 'Extracted public certificate thumbprint mismatch' }
