@@ -130,7 +130,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $raw = Get-Content version.json -Raw
           if ($raw -notmatch '"version": "1\.14\.9-xv-b113"') { throw 'Unexpected base version.json' }
-          $raw -replace '"version": "1\.14\.9-xv-b113"', '"version": "1.14.9-xv-b121"' | Set-Content version.json -NoNewline
+          $expectedGo = (Get-Content ../sing-box/go.version -Raw).Trim()
+          $metadata = $raw | ConvertFrom-Json
+          if ($metadata.go_version -ne 'go1.26.11') { throw 'Unexpected desktop Go baseline' }
+          $metadata.version = '1.14.9-xv-b121'
+          $metadata.go_version = $expectedGo
+          $metadata | ConvertTo-Json | Set-Content version.json -NoNewline
+          if ((Get-Content version.json -Raw | ConvertFrom-Json).go_version -ne (go env GOVERSION)) { throw 'Desktop package Go pin differs from verified core toolchain' }
           $promoted = (Get-Content version.json -Raw | ConvertFrom-Json).version
           if ($promoted -ne '1.14.9-xv-b121') { throw "Version promotion failed: $promoted" }
           Write-Output "Desktop version promoted to $promoted (SVC-001 base 304424a is b113)"
