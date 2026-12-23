@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { proxyDisplayType, urlTestDelayTone } from "../api/format";
 import { useStream } from "../api/stream";
@@ -13,6 +13,7 @@ import { Badge, Card, IconButton, MenuItem, Spinner, useContextMenu } from "../c
 import type { Group, GroupItem } from "../gen/daemon/started_service_pb";
 import styles from "./GroupsView.module.css";
 import { cx } from "../lib/cx";
+import { groupNeedsDetail, mergeGroupDetail } from "../lib/groupDetail.mjs";
 
 export function GroupsView() {
   const api = useApi();
@@ -44,7 +45,40 @@ export function GroupsView() {
 function GroupCard(props: { group: Group }) {
   const api = useApi();
   const { t } = useI18n();
-  const group = props.group;
+  const preview = props.group;
+  const [expanded, setExpandOverride] = usePendingValue(preview.isExpand);
+  const [detail, setDetail] = useState<{ api: typeof api; group: Group } | null>(null);
+  const [detailError, setDetailError] = useState(false);
+  const wantsDetail = expanded && (groupNeedsDetail(preview) || preview.type === "urltest");
+  useEffect(() => {
+    if (!wantsDetail) {
+      setDetail(null);
+      setDetailError(false);
+      return;
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      try {
+        const next = await api.client.getGroup({ tag: preview.tag }, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setDetail({ api, group: next });
+          setDetailError(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setDetailError(true);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), 4000);
+      }
+    };
+    void refresh();
+    return () => {
+      controller.abort();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [api, preview.tag, preview.itemsTotal, wantsDetail]);
+  const group = mergeGroupDetail(preview, detail?.api === api ? detail.group : undefined);
+  const incomplete = groupNeedsDetail(group);
   const [testing, setTesting] = useState(false);
   const [visibleCount, setVisibleCount] = useState(100);
   const [nodeFilter, setNodeFilter] = useState('');
@@ -52,7 +86,6 @@ function GroupCard(props: { group: Group }) {
   const query = nodeFilter.trim().toLocaleLowerCase();
   const matchingItems = query ? group.items.filter(item => item.tag.toLocaleLowerCase().includes(query)) : group.items;
   const items = order === 'source' ? matchingItems : [...matchingItems].sort((a,b) => order === 'name' ? a.tag.localeCompare(b.tag, undefined, {numeric:true}) : (a.urlTestDelay || Infinity) - (b.urlTestDelay || Infinity) || a.tag.localeCompare(b.tag));
-  const [expanded, setExpandOverride] = usePendingValue(group.isExpand);
   const [selected, setPendingSelection] = usePendingValue(group.selected);
 
   const toggleExpand = () => {
@@ -114,7 +147,7 @@ function GroupCard(props: { group: Group }) {
             {group.lastSwitchReason && " · " + (({ "urgent-probe": "Срочное переключение", "health-check": "По результатам проверки", "dial-failover": "Резервное соединение", "manual-cycle": "Ручное переключение", "selection": "Смена узла"} as Record<string, string>)[group.lastSwitchReason] ?? group.lastSwitchReason)}
           </div>
         )}
-        {expanded && group.items.length > 1 && <div className="row-actions" style={{marginBottom:8}}>
+        {expanded && (group.items.length > 1 || incomplete) && <div className="row-actions" style={{marginBottom:8}}>
           <input type="search" aria-label="Фильтр узлов" placeholder="Фильтр узлов" value={nodeFilter} onChange={e=>{setNodeFilter(e.target.value);setVisibleCount(100);}} />
           <select aria-label="Сортировка узлов" value={order} onChange={e=>{setOrder(e.target.value as typeof order);setVisibleCount(100);}}>
             <option value="source">Порядок конфигурации</option>
@@ -122,6 +155,7 @@ function GroupCard(props: { group: Group }) {
             <option value="delay">По задержке</option>
           </select>
         </div>}
+        {expanded && incomplete && <div role="status">Загружено {group.items.length} из {group.itemsTotal} узлов{detailError ? "; не удалось получить полный список" : "; загружается полный список"}</div>}
         {expanded ? (
           <div className={styles.groupItems}>
             {items.slice(0, visibleCount).map((item) => (
@@ -132,7 +166,7 @@ function GroupCard(props: { group: Group }) {
                 onSelect={() => selectItem(item)}
               />
             ))}
-            {items.length === 0 && query && <span>Нет совпадений</span>}
+            {items.length === 0 && query && <span>{incomplete ? "Нет совпадений среди загруженных узлов" : "Нет совпадений"}</span>}
             {visibleCount < items.length && (
               <button type="button" onClick={() => setVisibleCount(n => n + 100)}>Показать ещё ({items.length - visibleCount})</button>
             )}

@@ -52,6 +52,14 @@
     {
       "path": "src/lib/effectiveGraph.d.mts",
       "overlay": "effectiveGraph.d.mts"
+    },
+    {
+      "path": "src/lib/groupDetail.mjs",
+      "overlay": "groupDetail.mjs"
+    },
+    {
+      "path": "src/lib/groupDetail.d.mts",
+      "overlay": "groupDetail.d.mts"
     }
   ]
 }

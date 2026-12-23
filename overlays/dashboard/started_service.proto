@@ -8,7 +8,7 @@ import "google/protobuf/empty.proto";
 service StartedService {
   rpc GetVersion(google.protobuf.Empty) returns(Version) {}
   rpc SubscribeServiceStatus(google.protobuf.Empty) returns(stream ServiceStatus) {}
-  rpc SubscribeLog(google.protobuf.Empty) returns(stream Log) {}
+  rpc SubscribeLog(SubscribeLogRequest) returns(stream Log) {} // lx: SPEC 192 — was Empty, the same on the wire
   rpc GetDefaultLogLevel(google.protobuf.Empty) returns(DefaultLogLevel) {}
   rpc ClearLogs(google.protobuf.Empty) returns(google.protobuf.Empty) {}
   rpc SubscribeStatus(SubscribeStatusRequest) returns(stream Status) {}
@@ -31,12 +31,11 @@ service StartedService {
   rpc SubscribeOutbounds(google.protobuf.Empty) returns (stream OutboundList) {}
   rpc StartNetworkQualityTest(NetworkQualityTestRequest) returns (stream NetworkQualityTestProgress) {}
   rpc StartSTUNTest(STUNTestRequest) returns (stream STUNTestProgress) {}
-  rpc StartConnectionTest(ConnectionTestRequest) returns (stream ConnectionTestProgress) {}
   rpc SubscribeTailscaleStatus(google.protobuf.Empty) returns (stream TailscaleStatusUpdate) {}
   rpc StartTailscalePing(TailscalePingRequest) returns (stream TailscalePingResponse) {}
   rpc SetTailscaleExitNode(SetTailscaleExitNodeRequest) returns (google.protobuf.Empty) {}
   rpc TailscaleLogout(TailscaleLogoutRequest) returns (google.protobuf.Empty) {}
-  rpc TailscaleLogin(TailscaleLoginRequest) returns (google.protobuf.Empty) {}
+  rpc GetTailscaleCertificate(TailscaleCertificateRequest) returns (TailscaleCertificate) {}
   rpc StartTailscaleSSHSession(stream TailscaleSSHClientMessage) returns (stream TailscaleSSHServerMessage) {}
   rpc SubscribeTaildropInbox(SubscribeTaildropInboxRequest) returns (stream TaildropInbox) {}
   rpc MarkTaildropInboxRead(MarkTaildropInboxReadRequest) returns (google.protobuf.Empty) {}
@@ -52,6 +51,46 @@ service StartedService {
   rpc SubscribeOpenVPNStatus(google.protobuf.Empty) returns (stream OpenVPNStatusUpdate) {}
   rpc SubmitOpenVPNChallengeResponse(OpenVPNChallengeSubmission) returns (google.protobuf.Empty) {}
   rpc CancelOpenVPNChallenge(OpenVPNChallengeCancel) returns (google.protobuf.Empty) {}
+  rpc SubscribeNotifications(google.protobuf.Empty) returns (stream NotificationEvent) {}
+
+  // lx:begin lx_command
+
+  rpc URLTestOutbound(URLTestOutboundRequest) returns (URLTestOutboundResponse) {}
+  rpc GetRules(google.protobuf.Empty) returns (RuleList) {}
+  rpc GetGroups(google.protobuf.Empty) returns (Groups) {}
+  // One group with the full status: every member, the state of the runs, the
+  // settings and the penalties (SPEC 168 §6.1). GetGroups and SubscribeGroups
+  // carry the lean list.
+  rpc GetGroup(GetGroupRequest) returns (Group) {}
+  rpc GetOutbounds(google.protobuf.Empty) returns (OutboundList) {}
+  rpc SubscribeDNSQueries(SubscribeDNSQueriesRequest) returns (stream DnsQueryEvent) {}
+  rpc GetPool(GetPoolRequest) returns (PoolList) {}
+  rpc GetDNSGroups(google.protobuf.Empty) returns (DnsGroupList) {}
+  rpc GetRunningConfig(google.protobuf.Empty) returns (RunningConfig) {}
+  rpc GetURLViaOutbound(GetURLViaOutboundRequest) returns (GetURLViaOutboundResponse) {}
+  rpc GetEffectiveConfig(google.protobuf.Empty) returns (RunningConfig) {}
+  rpc GetOutboundConfig(GetOutboundConfigRequest) returns (OutboundConfig) {}
+  rpc GetChainStatus(GetChainStatusRequest) returns (ChainState) {}
+  rpc SetChainPositionEnabled(SetChainPositionEnabledRequest) returns (SetChainPositionEnabledResponse) {}
+  rpc SetEndpointEnabled(SetEndpointEnabledRequest) returns (SetEndpointEnabledResponse) {}
+  // Per-endpoint status snapshots (SPEC 114, SPEC 115): one unary getter per
+  // endpoint type, so GetOutbounds stays a plain node list.
+  rpc GetWireGuardStatus(WireGuardStatusRequest) returns (WireGuardEndpointStatus) {}
+  rpc GetTailscaleStatus(TailscaleStatusRequest) returns (TailscaleEndpointStatus) {}
+  // Login of a Tailscale endpoint with a new auth key without a box restart
+  // (SPEC 149); on/off of the endpoint is SetEndpointEnabled.
+  rpc TailscaleLogin(TailscaleLoginRequest) returns (google.protobuf.Empty) {}
+  rpc StartConnectionTest(ConnectionTestRequest) returns (stream ConnectionTestProgress) {}
+  // Runtime control of an `impair` test outbound (SPEC 164): change the link
+  // now, replace the schedule, read the state. Each answers with the status.
+  rpc SetImpair(SetImpairRequest) returns (ImpairStatus) {}
+  rpc ScheduleImpair(ScheduleImpairRequest) returns (ImpairStatus) {}
+  rpc GetImpairStatus(ImpairStatusRequest) returns (ImpairStatus) {}
+  // Clears the DNS cache of the running instance, as Clash API
+  // /cache/dns/flush does (SPEC 172).
+  rpc ClearDNSCache(google.protobuf.Empty) returns (google.protobuf.Empty) {}
+
+  // lx:end lx_command
 }
 
 message Version {
@@ -91,8 +130,23 @@ message Log {
   message Message {
     LogLevel level = 1;
     string message = 2;
+    // lx:begin platform-log-entry — SPEC 192: filled for a subscriber that set
+    // structured, message is then the text alone
+    int64 timeUnixMilli = 100;            // when the line was logged; 0 — the core does not know structured
+    string tag = 101;                     // the part of the core that logged it, may be empty
+    uint32 connectionID = 102;            // 0 — the line belongs to no connection
+    int64 connectionStartUnixMilli = 103; // when that connection began, 0 without one
+    int64 sinceStartMilli = 104;          // from the start of the core to the line; 0 — the line did not come through the log of the core
+    // lx:end platform-log-entry
   }
 }
+
+// lx:begin platform-log-entry
+// SPEC 192. An empty request gets the lines as upstream sends them.
+message SubscribeLogRequest {
+  bool structured = 100; // send each line as separate values in place of one colored string
+}
+// lx:end platform-log-entry
 
 message DefaultLogLevel {
   LogLevel level = 1;
@@ -108,6 +162,9 @@ message Status {
   int64 downlink = 7;
   int64 uplinkTotal = 8;
   int64 downlinkTotal = 9;
+  // lx: SPEC 148 — memory held by the Go runtime (runtime/metrics total − released),
+  // the quantity debug.SetMemoryLimit governs; `memory` stays the process RSS.
+  uint64 memoryRuntime = 10;
 }
 
 message Groups {
@@ -118,21 +175,65 @@ message Group {
   string tag = 1;
   string type = 2;
   bool selectable = 3;
+  // The group's current node. For a selector and for urltest mode: fastest and failover
+  // this is THE selected node. For urltest mode: balancer there is no single current node —
+  // the field carries the last node the balancer happened to pick, so treat it as a hint
+  // and read the full rotation state via GetPool. lx: SPEC 019 v2.
   string selected = 4;
   bool isExpand = 5;
   repeated GroupItem items = 6;
+
+  // lx:begin lx_command
+
+  // urltest mode: "fastest" | "balancer" | "failover" (SPEC 168; before it "least_test" |
+  // "round_robin" | "failover"). Empty for every non-urltest group (selector), so it
+  // doubles as "is this group balanced at all" without probing GetPool — which is gated
+  // behind the with_lx_command build tag. lx: SPEC 019 v2.
   string mode = 7;
+
+  // The node UDP goes through, set only when it differs from selected: a urltest group
+  // in mode: fastest selects the node for UDP apart, among the nodes that take UDP.
+  // Empty in the other modes and for a selector. lx: SPEC 168.
   string selected_udp = 8;
-  int32 items_total = 9;
-  int32 pool_size = 10;
-  int32 tolerance = 11;
-  bool hold = 12;
-  int64 interval_seconds = 13;
-  bool check_running = 14;
-  bool check_forced = 15;
-  bool check_urgent = 16;
-  int64 last_check_time = 17;
+
+  // The fields from tolerance to last_check_time are filled by GetGroup only; the
+  // lean list of GetGroups / SubscribeGroups leaves them empty (SPEC 168 §6.1).
+  //
+  // urltest mode: fastest — the tolerance in ms; 0 in the other modes and in the hold.
+  // lx: SPEC 168.
+  int32 tolerance = 9;
+  // urltest mode: fastest with tolerance: false — the group holds its node until it
+  // dies or gets penalized. lx: SPEC 168.
+  bool hold = 10;
+  // The interval of the runs of a urltest group, in seconds; the penalties of a
+  // member halve once per interval. 0 for a selector. lx: SPEC 168.
+  int64 interval_seconds = 11;
+  // A run of the urltest group is in flight. lx: SPEC 168.
+  bool check_running = 12;
+  // The run in flight is forced (a manual test, a network change, the valve).
+  // lx: SPEC 168.
+  bool check_forced = 13;
+  // The run in flight moved the selection urgently: the selected node had no
+  // history (died or cold start). Only in mode: fastest. lx: SPEC 168.
+  bool check_urgent = 14;
+  // The end of the last check, unix seconds; 0 before the first. In mode: fastest the
+  // run over every member; in the hold that run or the scheduled check of the held
+  // members, whichever ended later; in failover and balancer their scheduled or
+  // forced run (a tick skipped as too soon and a complaint do not count). lx: SPEC 168.
+  int64 last_check_time = 15;
+  // The number of members of the group. items of GetGroups / SubscribeGroups carry
+  // at most 10 of them (selected first, then selected_udp, then the rest in config
+  // order); GetGroup carries them all. lx: SPEC 168.
+  int32 items_total = 16;
+  // urltest mode: balancer — the number of nodes in the rotation pool now (the
+  // composition is GetPool); 0 in the other modes and for a selector. lx: SPEC 168.
+  int32 pool_size = 17;
+  // The reason of the last switch of the selection of the group (the raw
+  // description of the urltest group's decision); empty before the first switch.
+  // Filled by GetGroup only. lx: SPEC 168.
   string last_switch_reason = 18;
+
+  // lx:end lx_command
 }
 
 message GroupItem {
@@ -140,7 +241,26 @@ message GroupItem {
   string type = 2;
   int64 urlTestTime = 3;
   int32 urlTestDelay = 4;
+
+  // lx:begin lx_command
+
+  // WG/AWG endpoint state: never_built / building / up / asleep / torn_down /
+  // down / disabled; a Tailscale endpoint: up / down / disabled / failed;
+  // empty for every other outbound. Filled by GetOutbounds only. lx: SPEC 097,
+  // disabled — SPEC 106, failed (the start failed) — SPEC 175.
+  string endpointState = 5;
+  // Seconds since the last dial through the endpoint; 0 for every other
+  // outbound. lx: SPEC 097.
+  int64 idleSinceSeconds = 6;
+  // 7 carried WG/AWG peers in rc.1 of SPEC 114; they moved to
+  // GetWireGuardStatus → WireGuardEndpointStatus.peers.
+  reserved 7;
+  // The penalties of the member in its urltest group (mode: fastest), the halving
+  // applied; from 3 the member is bad. Filled by GetGroup only.
+  // lx: SPEC 168.
   int32 penalties = 8;
+
+  // lx:end lx_command
 }
 
 message URLTestRequest {
@@ -213,6 +333,9 @@ message Connection {
   string outboundType = 20;
   repeated string chainList = 21;
   ProcessInfo processInfo = 22;
+  // lx: SPEC 017 — transport detour tail of the final outbound (Chain omits it by
+  // design). Order: final outbound → outward. Empty for outbounds without a detour.
+  repeated string detourList = 23;
 }
 
 message ProcessInfo {
@@ -286,6 +409,18 @@ message STUNTestProgress {
   bool isFinal = 6;
   string error = 7;
   bool natTypeSupported = 8;
+
+  // lx:begin lx_command
+
+  // STUN test through the router (SPEC 139 §3.5): an empty outboundTag routes
+  // the test as an ordinary UDP connection and streams the connection-test
+  // stages. A message with stage set repeats the last progress fields.
+  ConnectionTestStage stage = 100;  // a stage of the routed test (new or completed — same id)
+  bool routed = 101;                // the test went through the router
+  uint32 rootCause = 102;           // final message: stage id; 0 — the path was completed
+  bool stagesTruncated = 103;       // final message: the stage cap was hit
+
+  // lx:end lx_command
 }
 
 message TailscaleStatusUpdate {
@@ -307,6 +442,12 @@ message TailscaleEndpointStatus {
   int32 waitingFileCount = 12;
   int32 receivingFileCount = 13;
   int32 unreadFileCount = 14;
+  repeated string certDomains = 15;
+  // lx:begin lx_command
+  // Health warnings from the Tailscale backend (no DERP connection, exit node
+  // offline, ...); empty when healthy. lx: SPEC 115.
+  repeated string health = 16;
+  // lx:end lx_command
 }
 
 message TailscaleUserGroup {
@@ -335,6 +476,18 @@ message TailscalePeer {
   bool shareeNode = 15;
   int64 lastSeen = 16;
   bool canReceiveFiles = 17;
+  // lx:begin lx_command
+  // Path to the peer as magicsock would send right now (SPEC 115). The verdict
+  // is the core's: endpoint set → DIRECT; else peerRelay set → PEER_RELAY; else
+  // the node has ever sent to the peer → DERP; else NONE. Fresh on every
+  // GetTailscaleStatus; in SubscribeTailscaleStatus it is the snapshot taken at
+  // the last event. Field names match TailscalePingResponse.
+  TailscalePeerPath path = 18;
+  string endpoint = 19;        // ip:port of the direct UDP path; empty otherwise
+  string peerRelay = 20;       // ip:port:vni of the peer relay; empty otherwise
+  string derpRegionCode = 21;  // peer's home DERP region; also set when direct; empty until known
+  int64 lastHandshake = 22;    // Unix seconds of the last WireGuard handshake; 0 = none yet
+  // lx:end lx_command
 }
 
 message TailscalePingRequest {
@@ -359,6 +512,17 @@ message SetTailscaleExitNodeRequest {
 
 message TailscaleLogoutRequest {
   string endpointTag = 1;
+}
+
+message TailscaleCertificateRequest {
+  string endpointTag = 1;
+  string domain = 2;
+  int64 minValiditySeconds = 3;
+}
+
+message TailscaleCertificate {
+  bytes certificatePEM = 1;
+  bytes privateKeyPEM = 2;
 }
 
 message TailscaleSSHClientMessage {
@@ -443,6 +607,11 @@ message TaildropFile {
   int64 size = 2;
   string senderName = 3;
   int64 modifiedAt = 4;
+  // lx:begin lx_command
+  // Stable node ID of the sender; empty for files received before the core
+  // restarted, like senderName. lx: SPEC 149.
+  string senderID = 5;
+  // lx:end lx_command
 }
 
 message TaildropReceivingFile {
@@ -786,16 +955,81 @@ message OpenVPNChallengeCancel {
   string challengeID = 2;
 }
 
-message TailscaleLoginRequest {
-  string endpointTag = 1;
-  string authKey = 2;
+message NotificationEvent {
+  oneof event {
+    Notification send = 1;
+    NotificationCancel cancel = 2;
+  }
 }
 
-// B108: exact connection-test wire contract from accepted B107 core.
+message Notification {
+  string identifier = 1;
+  string typeName = 2;
+  int32 typeID = 3;
+  string title = 4;
+  string subtitle = 5;
+  string body = 6;
+  string openURL = 7;
+}
+
+message NotificationCancel {
+  string identifier = 1;
+  int32 typeID = 2;
+}
+
+// lx:begin lx_command
+
+message URLTestOutboundRequest {
+  string outboundTag = 1;
+  string link = 2;
+  uint32 timeout = 3;
+}
+message URLTestOutboundResponse {
+  uint32 delay = 1;
+  string error = 2;
+}
+
+// SPEC 058 — diagnostic HTTP probe through a single node. Unlike URLTestOutbound
+// (which reports only a delay) this returns the response body, so the client can
+// answer "which exit IP / geo / warp state does THIS node give me".
 message HttpHeaderPair {
   string key = 1;
   string value = 2;
 }
+message GetURLViaOutboundRequest {
+  string outboundTag = 1;
+  string link = 2;
+  uint32 timeout = 3;
+  uint32 maxBytes = 4;
+  repeated HttpHeaderPair headers = 5;
+}
+message GetURLViaOutboundResponse {
+  uint32 httpStatus = 1;
+  bytes body = 2; // bytes, not string: an arbitrary endpoint is not guaranteed valid UTF-8
+  bool truncated = 3;
+  string contentType = 4;
+  string remoteAddr = 5;
+  uint32 elapsedMs = 6;
+  string error = 7;
+  // SPEC 058 §2.4 — headers of the final response and the redirect chain that led
+  // to it. One 16 KiB budget covers all headers; hop headers go first when it runs out.
+  repeated HttpHeaderPair responseHeaders = 8;
+  bool headersTruncated = 9;
+  repeated GetURLRedirect redirects = 10;
+}
+message GetURLRedirect {
+  string link = 1;
+  uint32 httpStatus = 2;
+  string location = 3;
+  string remoteAddr = 4;
+  repeated HttpHeaderPair responseHeaders = 5;
+}
+
+// lx:begin lx_command
+// lx: SPEC 139
+
+// On whose behalf the test runs. All fields are optional; fill those the
+// rules use to tell sources apart on the given platform.
 message ConnectionTestSource {
   string inbound = 1;      // inbound tag; empty — no inbound
   string packageName = 2;  // Android
@@ -887,3 +1121,307 @@ message ConnectionTestProgress {
     ConnectionTestResult result = 2;  // the last message of the stream
   }
 }
+// lx:end lx_command
+
+message Rule {
+  string type = 1;
+  string payload = 2;
+  string action = 3;
+  bool isDNS = 4;
+  // SPEC 167 — position in route.rules (isDNS false) or dns.rules (isDNS true) of
+  // the running config, and the matches of that rule since the core started. The
+  // last entry of each list is its final (type "final", index = number of rules).
+  int32 index = 5;
+  uint64 matchCount = 6;
+  // SPEC 167 — bytes of the connections the rule chose the route for, closed and
+  // open, from the client (upload) and to it (download); zero for DNS entries.
+  int64 upload = 7;
+  int64 download = 8;
+}
+message RuleList {
+  repeated Rule rules = 1;
+}
+
+// SPEC 018 — one structured DNS resolution. source is the resolver verb
+// (exchanged/cached/optimistic/refreshed/failed); processInfo carries app attribution
+// (package/uid) the text log lacks. Reuses the existing ProcessInfo message.
+// failed+error cover timeout/SERVFAIL/rejected (пункт 1); rcode is -1 when there was no
+// response. answers is the full response.Answer (CNAME hops + A/AAAA) in wire order, only
+// populated when the subscriber set includeAnswers (пункт 2).
+message SubscribeDNSQueriesRequest {
+  bool includeAnswers = 1;
+}
+message DnsQueryEvent {
+  string domain = 1;
+  uint32 queryType = 2;
+  int32 rcode = 3;
+  uint32 ttl = 4;
+  string source = 5;
+  ProcessInfo processInfo = 6;
+  bool failed = 7;
+  string error = 8;
+  repeated DnsAnswer answers = 9;
+  // SPEC 018 — which DNS server (transport) resolved this, and the outbound channel that
+  // server is bound to. A selector tag is resolved to the live node via Now() server-side.
+  // outbound is empty on cached/optimistic paths (the query never left the device).
+  string dnsServer = 10;
+  string dnsServerType = 11;
+  repeated string outbound = 12;
+  // SPEC 035 — group probe trace. dnsGroupPath is the group nesting INSIDE-OUT
+  // (empty = the query did not go through a group); attempts is the probe
+  // chronology snapshotted at answer time (fan stragglers that resolved later
+  // are absent by design — the full picture is GetDNSGroups); fanned marks a
+  // query that involved a fan-out (rescue / election / parallel); survival
+  // marks an answer obtained via the least dirty server when no member was
+  // clean (degradation would otherwise be invisible in the stream).
+  repeated string dnsGroupPath = 13;
+  repeated DnsGroupAttempt attempts = 14;
+  bool fanned = 15;
+  bool survival = 16;
+}
+// One resolved member probe of a DNS group (SPEC 035). outcome vocabulary:
+// answered | timeout | network_error | servfail ("answered" includes NXDOMAIN
+// and empty answers — they are valid responses, not failures).
+message DnsGroupAttempt {
+  string server = 1;
+  string serverType = 2;
+  string outcome = 3;
+  uint32 rttMs = 4;
+}
+message DnsAnswer {
+  string name = 1;
+  uint32 type = 2;
+  string rdata = 3;
+  uint32 ttl = 4;
+}
+
+// SPEC 019 v2 — the round_robin rotation pool of a urltest group. One PoolSlot per fixed
+// slot. delay is the node's last test result in ms; 0 means dead/not-measured (a live node
+// is clamped to >= 1 server-side). A non-round_robin group (selector/least_test) returns an
+// empty slots list — "this group has no pool", not an error.
+message GetPoolRequest {
+  string groupTag = 1;
+}
+// GetGroup: the tag of the group (SPEC 168 §6.1). lx_command block.
+message GetGroupRequest {
+  string tag = 1;
+}
+message PoolSlot {
+  uint32 slot = 1;
+  string tag = 2;
+  uint32 delay = 3;
+  // SPEC 138 — the self-heal state of the node in the slot. quarantined: taken out of
+  // rotation for failing more than its neighbours, until the next scheduled run, manual
+  // run or network change. connections / confirmedFailures: the slot counters since the
+  // node took the slot, both halved when connections reaches 256. All zero outside
+  // round_robin.
+  bool quarantined = 4;
+  uint32 connections = 5;
+  uint32 confirmedFailures = 6;
+}
+message PoolList {
+  repeated PoolSlot slots = 1;
+  // SPEC 138 — the group-wide self-heal state. shiftedKeys: keys moved off their own slot;
+  // markedKeys: keys marked as an address problem (reset by the scheduled run, a manual
+  // run or a network change). frozen: the self-heal infers nothing for now after a
+  // platform signal (wake, network change, a clock jump); frozenSeconds is what is left
+  // of it, rounded up.
+  uint32 shiftedKeys = 2;
+  uint32 markedKeys = 3;
+  bool frozen = 4;
+  uint32 frozenSeconds = 5;
+}
+
+// SPEC 035 v3 — point-in-time record snapshot of every DNS group in the
+// config (groups are few; the UI draws them all, so there is no per-tag
+// request). clean = zero live errors; lastErrorAgeMs: age of the newest live
+// error, -1 = none; liveWins: live win records (fastest mode);
+// current = the group's sticky target; lastRttMs: last successful probe,
+// 0 = never measured. The UI derives "when does it clear" from the ages and
+// the error_ttl/win_ttl it knows from the config.
+message DnsGroupMember {
+  string tag = 1;
+  string serverType = 2;
+  bool clean = 3;
+  uint32 liveErrors = 4;
+  int64 lastErrorAgeMs = 5;
+  uint32 liveWins = 6;
+  bool current = 7;
+  uint32 lastRttMs = 8;
+}
+message DnsGroupState {
+  string tag = 1;
+  string mode = 2;
+  string current = 3;
+  repeated DnsGroupMember members = 6;
+}
+message DnsGroupList {
+  repeated DnsGroupState groups = 1;
+}
+
+// SPEC 037 — the canonical serialization of the options the running box was actually
+// built from: post-override (tun AutoRedirect/packages, injected OOM-killer service),
+// re-marshaled from the parsed struct. NOT byte-identical to the profile text the client
+// sent (field order, omitempty, [] -> null normalization) — compare semantically, not
+// textually. Serialized once at service start; this is a cheap string handoff.
+message RunningConfig {
+  string content = 1;
+}
+
+// SPEC 165 — the config after the lx pre-pass (chain rewrite, path-MTU
+// alignment, lx.detour written out) is RunningConfig from GetEffectiveConfig.
+// GetOutboundConfig returns one node: `content` is a JSON object
+// {"tag", "original", "effective", "changes"} — original as GetRunningConfig
+// has it, effective as GetEffectiveConfig has it, changes in the order they
+// were made; a chain hop has only effective. Tags of outbounds, endpoints,
+// hops and groups are accepted; an unknown tag is NotFound.
+message GetOutboundConfigRequest {
+  string tag = 1;
+}
+message OutboundConfig {
+  string content = 1;
+}
+
+// SPEC 073 / 165 — state of one `chain` outbound by tag: per position the
+// resolved node (`now`; `transparent` = direct at position >= 1 passes the
+// dial to the hop below), the runtime toggle and the errors of its hop.
+message GetChainStatusRequest {
+  string tag = 1;
+}
+message ChainPosition {
+  string tag = 1;
+  bool isGroup = 2;
+  string now = 3;
+  bool transparent = 4;
+  int64 errors = 5;
+  reserved 6; // SPEC 165: the link instance (clone) is gone
+  // SPEC 075 — runtime toggle: the position is excluded from the path (`now`
+  // stays filled so diagnostics can show WHAT is disabled).
+  bool disabled = 7;
+}
+message ChainState {
+  string tag = 1;
+  repeated ChainPosition positions = 2;
+  int64 dials = 3;
+  int64 errors = 4;
+  reserved 5, 6, 7; // SPEC 165: link counters are gone
+}
+
+// SPEC 075 — runtime enable/disable of one chain position (packet order,
+// 0 = entry). Any combination is valid: all positions disabled degenerates the
+// chain into direct. Status errors: unknown chain, index out of range,
+// service stopped.
+message SetChainPositionEnabledRequest {
+  string chainTag = 1;
+  int32 position = 2;
+  bool enabled = 3;
+}
+message SetChainPositionEnabledResponse {
+  reserved 1; // SPEC 165: warmupError, there is no link to warm up
+}
+
+// SPEC 106 — manual on/off switch of a WG/AWG endpoint. Disable brings the
+// device down (established flows are cut) and refuses every dial; enable wakes
+// a suspended device, a torn-down or never-built one is built by the next
+// dial. Not persisted: a reload starts every endpoint enabled.
+message SetEndpointEnabledRequest {
+  string tag = 1;
+  bool enabled = 2;
+}
+message SetEndpointEnabledResponse {
+  string state = 1; // GroupItem.endpointState after the call
+}
+
+// lx: SPEC 149 — login of a Tailscale endpoint on the running backend, the way
+// the endpoint start does it. An empty authKey starts an interactive login
+// (AuthURL in the status). Refused for a logged-in or disabled node; a
+// rejected key shows in the backend state and health, as at start.
+message TailscaleLoginRequest {
+  string endpointTag = 1;
+  string authKey = 2;
+}
+
+// One WireGuard peer of a WG/AWG endpoint. Raw facts, no "connected" verdict:
+// the consumer derives liveness from lastHandshakeUnix. lx: SPEC 114.
+message PeerStatus {
+  // Base64, as public_key in the config — the peer identity.
+  string publicKey = 1;
+  // Current remote ip:port: configured, or learned from the peer's packets
+  // (server side, roaming). Last known address; empty until known.
+  string endpoint = 2;
+  // Unix seconds of the last completed handshake of the current session; 0 =
+  // none yet. A session starts at the device build and at every Up after a
+  // Down (enable, wake from sleep, network wake); an older handshake belongs
+  // to destroyed keys and is not reported (SPEC 145).
+  int64 lastHandshakeUnix = 3;
+  // Device totals since it was built, service traffic included.
+  int64 rxBytes = 4;
+  int64 txBytes = 5;
+  // Since the start of the current session (SPEC 145).
+  int64 sessionRxBytes = 6;
+  int64 sessionTxBytes = 7;
+}
+
+// SPEC 114 — status snapshot of one WG/AWG endpoint: device state and peers in
+// one answer, so an empty peer list is explained by endpointState without a
+// second call. Never builds or wakes a device.
+message WireGuardStatusRequest {
+  string tag = 1; // endpoint tag, as in the config
+}
+message WireGuardEndpointStatus {
+  string endpointTag = 1;
+  // never_built / building / up / asleep / torn_down / down / disabled — the
+  // same value as GroupItem.endpointState.
+  string endpointState = 2;
+  // Seconds since the last dial through the endpoint; 0 while active.
+  int64 idleSinceSeconds = 3;
+  // Config order; empty while there is no device (see endpointState).
+  repeated PeerStatus peers = 4;
+}
+
+// SPEC 115 — the same TailscaleEndpointStatus SubscribeTailscaleStatus streams,
+// read on demand with a fresh backend snapshot (peer paths, handshakes, health).
+message TailscaleStatusRequest {
+  string endpointTag = 1;
+}
+
+// SPEC 115 — which path magicsock would use for a peer right now.
+enum TailscalePeerPath {
+  TAILSCALE_PEER_PATH_NONE = 0;       // never sent to the peer; no path chosen
+  TAILSCALE_PEER_PATH_DIRECT = 1;     // direct UDP, see TailscalePeer.endpoint
+  TAILSCALE_PEER_PATH_PEER_RELAY = 2; // via a peer relay, see TailscalePeer.peerRelay
+  TAILSCALE_PEER_PATH_DERP = 3;       // via DERP, see TailscalePeer.derpRegionCode
+}
+
+// SPEC 164 — runtime control of an `impair` outbound. Requests and the
+// status are JSON in the config's own schema, so the commands follow the
+// outbound's keys without a proto change.
+message SetImpairRequest {
+  string outboundTag = 1;
+  // One schedule entry without "at": {"link_params": {"outage": true,
+  // "reset": true}}, {"link_params": {"profile": "lte-walk"}}, {"sublinks": []}.
+  string entry = 2;
+}
+
+message ScheduleImpairRequest {
+  string outboundTag = 1;
+  // A "schedule" list; [] stops the schedule and restores the config's link.
+  string entries = 2;
+  // "now" (default) or "first_use": count from the next traffic.
+  string start = 3;
+  // The length of one round ("60s"): the schedule starts over every round;
+  // empty: it runs once.
+  string repeat = 4;
+}
+
+message ImpairStatusRequest {
+  string outboundTag = 1;
+}
+
+message ImpairStatus {
+  // {"tag", "link_params", "counters", "sublinks", "schedule"}, see
+  // docs-lx/lx-impair.md.
+  string json = 1;
+}
+
+// lx:end lx_command
